@@ -3,6 +3,9 @@ from typing import Any, Literal, NotRequired
 
 from typing_extensions import TypedDict
 
+# Blocks whose arguments stream in as `input_json_delta`.
+TOOL_USE_BLOCK_TYPES = ("tool_use", "server_tool_use", "mcp_tool_use")
+
 
 class AnthropicUsage(TypedDict):
     input_tokens: int
@@ -16,6 +19,7 @@ class AnthropicContentBlock(TypedDict, total=False):
     text: str
     id: str
     name: str
+    server_name: str
     input: str | dict[str, Any]
     thinking: str
 
@@ -37,6 +41,7 @@ class StreamEvent(TypedDict, total=False):
     type: str
     id: str
     name: str
+    server_name: str
     input: str
     finish_reason: str | None
 
