@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 from typing import Any, cast
 
@@ -74,14 +76,26 @@ def _handler(_request: httpx2.Request) -> httpx2.Response:
     )
 
 
-def _assert_finished_ok(span_exporter: InMemorySpanExporter):
+def _assert_finished_ok(span_exporter: InMemorySpanExporter, expected_text: str | None) -> None:
     spans = span_exporter.get_finished_spans()
     assert [s.name for s in spans] == ["anthropic.chat"]
     assert spans[0].status.status_code == StatusCode.OK
+    attributes = spans[0].attributes
+    assert attributes is not None
+    assert attributes["gen_ai.response.id"] == "msg_1"
+    assert attributes["gen_ai.usage.input_tokens"] == 5
+    assert attributes["gen_ai.usage.output_tokens"] == 1
+    if expected_text is not None:
+        messages = json.loads(cast(str, attributes["gen_ai.output.messages"]))
+        assert messages[0]["content"] == [{"type": "text", "text": expected_text}]
 
 
+@pytest.mark.parametrize(("event_count", "expected_text"), [(1, None), (4, "Hello")])
 def test_stream_closed_early_ends_span(
-    instrumentor: AnthropicInstrumentor, span_exporter: InMemorySpanExporter
+    instrumentor: AnthropicInstrumentor,
+    span_exporter: InMemorySpanExporter,
+    event_count: int,
+    expected_text: str | None,
 ):
     client = Anthropic(
         api_key="test",
@@ -94,14 +108,19 @@ def test_stream_closed_early_ends_span(
         messages=[{"role": "user", "content": "hi"}],
         stream=True,
     )
-    next(iter(stream))
+    for _ in range(event_count):
+        next(stream)
     stream.close()
-    _assert_finished_ok(span_exporter)
+    _assert_finished_ok(span_exporter, expected_text)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("event_count", "expected_text"), [(1, None), (4, "Hello")])
 async def test_async_stream_closed_early_ends_span(
-    instrumentor: AnthropicInstrumentor, span_exporter: InMemorySpanExporter
+    instrumentor: AnthropicInstrumentor,
+    span_exporter: InMemorySpanExporter,
+    event_count: int,
+    expected_text: str | None,
 ):
     client = AsyncAnthropic(
         api_key="test",
@@ -114,6 +133,7 @@ async def test_async_stream_closed_early_ends_span(
         messages=[{"role": "user", "content": "hi"}],
         stream=True,
     )
-    await stream.__anext__()
+    for _ in range(event_count):
+        await anext(stream)
     await cast("Any", stream).aclose()  # wrapped stream is an async generator at runtime
-    _assert_finished_ok(span_exporter)
+    _assert_finished_ok(span_exporter, expected_text)

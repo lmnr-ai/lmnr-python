@@ -210,8 +210,8 @@ def build_from_streaming_response(
 
     try:
         for item in response:
-            yield item
             _process_response_item(item, complete_response)
+            yield item
     except Exception as e:
         record_span_error(span, e)
         raise
@@ -230,8 +230,8 @@ async def abuild_from_streaming_response(
     complete_response = _new_complete_response()
     try:
         async for item in response:
-            yield item
             _process_response_item(item, complete_response)
+            yield item
     except Exception as e:
         record_span_error(span, e)
         raise
