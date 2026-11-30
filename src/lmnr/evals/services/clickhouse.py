@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import shlex
-import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
@@ -17,7 +16,15 @@ from lmnr.evals.errors import EvalConfigError
 from lmnr.evals.fixtures import SeedSpec, resolve_seed
 from lmnr.evals.image import PathMap
 from lmnr.evals.readiness import Readiness, cmd
-from lmnr.evals.services.base import HOST, EnvSpec, Service, heredoc, require_live, run_script
+from lmnr.evals.services.base import (
+    HOST,
+    SCHEMA_DIR,
+    EnvSpec,
+    Service,
+    heredoc,
+    require_live,
+    run_script,
+)
 from lmnr.evals.services.bundle import BUNDLE_DIR, GLIBC_MARKER, install_check, stage
 
 if TYPE_CHECKING:
@@ -94,7 +101,10 @@ class ClickHouse(Service):
       `1_init.sql`, `2_events.sql`, ...; applied versions are recorded in a
       `_migrations` table), as an app that uses it does in production.
       `"clickhouse-client"` pipes every `*.sql` file, in natural order, through
-      `clickhouse client --multiquery`, with no bookkeeping.
+      `clickhouse client --multiquery`, with no bookkeeping. Either way
+      `migrations` is copied into the image after its own steps (to
+      `/usr/local/share/schema/<name>`) and applied from there, so the folder
+      can live anywhere on your machine and `--remote` trials have it too.
     - `config="clickhouse/config.xml"` / `users="clickhouse/users.xml"`: files
       (`.xml` or `.yaml`) ClickHouse merges over the generated `config.xml` /
       `users.xml` (`config.d/`, `users.d/`), so what they set wins. Keep the
@@ -205,6 +215,15 @@ record_glibc_needed {self.name}-migrations {tool}/node {tool}/libs"""
     def host_paths(self) -> list[Path]:
         return [path for path, _ in self._overrides()]
 
+    @override
+    def runtime_dirs(self) -> list[tuple[Path, str]]:
+        migrations = self.migrations_dir()
+        return [] if migrations is None else [(migrations, self.migrations_path())]
+
+    def migrations_path(self) -> str:
+        """Where `migrations` is in the image."""
+        return f"{SCHEMA_DIR}/{self.name}"
+
     # Run
 
     @override
@@ -233,31 +252,27 @@ record_glibc_needed {self.name}-migrations {tool}/node {tool}/libs"""
     async def migrate(self, ctx: AgentContext) -> None:
         if self.migrations is None:
             return
-        migrations = self.migrations_dir()
-        assert migrations is not None
-        remote = f"/tmp/.{uuid.uuid4().hex[:12]}"
+        # In the image (`runtime_dirs`), not copied from the host: on `--remote`
+        # the host is Laminar's orchestrator, which has only the evals folder.
+        folder = self.migrations_path()
         if self._uses_tool():
             command = (
                 f"{MIGRATIONS_TOOL_BIN} migrate --host=http://{HOST}:{self.http_port} "
-                + f"--user=default --password= --db={self.database} --migrations-home={remote}"
+                + f"--user=default --password= --db={self.database} --migrations-home={folder}"
             )
         else:
             command = (
-                f"find {remote} -maxdepth 1 -type f -name '*.sql' | sort -V | "
+                f"find {folder} -maxdepth 1 -type f -name '*.sql' | sort -V | "
                 + "while IFS= read -r f; do "
                 + f'{self._client(database=True)} --multiquery < "$f" '
                 + '|| { echo "migration failed: ${f##*/}" >&2; exit 1; }; done'
             )
-        try:
-            await ctx.container.copy(migrations, remote)
-            _ = await run_script(
-                ctx,
-                command,
-                what=f"Migrations from {migrations} ({self.name})",
-                timeout=600,
-            )
-        finally:
-            _ = await ctx.container.sh(f"rm -rf {remote}", user="root", check=False)
+        _ = await run_script(
+            ctx,
+            command,
+            what=f"Migrations from {self.migrations_dir()} ({self.name})",
+            timeout=600,
+        )
 
     @override
     async def seed(self, ctx: AgentContext) -> None:

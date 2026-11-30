@@ -118,7 +118,9 @@ const handleTicket = async (ticket: string): Promise<string> => {
   for (let turn = 0; turn < 10; turn++) {
     const response = await anthropic.messages.create({
       model: MODEL,
-      max_tokens: 2048,
+      // Room for an explanation and a tool call in one turn: a reply cut off
+      // at max_tokens drops the tool call (an `issue_credit` with no input).
+      max_tokens: 8192,
       system: SYSTEM_PROMPT,
       tools: TOOLS,
       messages,

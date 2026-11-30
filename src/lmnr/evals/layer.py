@@ -102,6 +102,9 @@ class LaminarLayer:
     def host_paths(self) -> list[Path]:
         return []
 
+    def runtime_dirs(self) -> list[tuple[Path, str]]:
+        return []
+
     def build_contexts(self) -> dict[str, str]:
         """Named build contexts the stage reads, and what lmnr-cli puts there."""
         return {WHEEL_CONTEXT: "lmnr wheel"} if self.lmnr is None else {}

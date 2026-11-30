@@ -106,6 +106,14 @@ class ImageContributor(Protocol):
 
     def install_steps(self, rel: PathMap) -> list[str]: ...
 
+    def runtime_dirs(self) -> list[tuple[Path, str]]:
+        """`(host folder, container folder)` pairs read at run time, in every
+        trial (a service's migrations), unlike `host_paths`, which the build
+        reads. They ship in the image, so `--remote` sandboxes have them;
+        `compile_image` copies them after the image's own steps, so editing
+        them rebuilds one small last layer."""
+        ...
+
 
 class Image:
     """A container image, built by `lmnr-cli` before the run.
@@ -302,8 +310,8 @@ def compile_image(
 ) -> CompiledImage:
     """`image` plus what `contributors` add, as a generated Dockerfile for
     lmnr-cli. Order, for caching: service stages, the base, service installs, the steps in
-    declaration order, then `WORKDIR`. A `from_dockerfile` base keeps its own
-    stages first; services and steps go on top of its last stage.
+    declaration order, contributors' `runtime_dirs`, then `WORKDIR`. A `from_dockerfile`
+    base keeps its own stages first; services and steps go on top of its last stage.
     `root` (the evals root) shortens the provenance comments; `fallback_dir`
     resolves paths declared where the caller is unknown.
     """
@@ -312,6 +320,11 @@ def compile_image(
     steps_info = [{"origin": origin, "step": _base_summary(base)}]
     steps_info += [{"origin": c.image_title(root), "step": c.image_step()} for c in contributors]
     steps_info += [{"origin": _origin(s.site, root), "step": s.summary(root)} for s in image.steps]
+    steps_info += [
+        {"origin": c.image_title(root), "step": f"add_dir {_label(src, root)} -> {dst}"}
+        for c in contributors
+        for src, dst in c.runtime_dirs()
+    ]
 
     if isinstance(base, FromDockerfile):
         base_dir = Path(base.base_dir) if base.base_dir else fallback_dir
@@ -371,6 +384,8 @@ def _generate(
     for contributor in contributors:
         lines += _installs(contributor, rel, root)
     lines += _steps(image.steps, rel, root, has_uv=base.has_uv)
+    for contributor in contributors:
+        lines += _runtime_copies(contributor, rel, root)
     if not any(step.method == "workdir" for step in image.steps):
         lines += ["", f"WORKDIR {DEFAULT_WORKDIR}"]
     return "\n".join(lines) + "\n"
@@ -413,6 +428,8 @@ def _compose(
     for contributor in contributors:
         lines += _installs(contributor, rel, root)
     lines += _steps(image.steps, rel, root, has_uv=False)
+    for contributor in contributors:
+        lines += _runtime_copies(contributor, rel, root)
     if user is not None:
         lines += ["", f"USER {user}"]
     return "\n".join(lines) + "\n"
@@ -447,6 +464,17 @@ def _installs(contributor: ImageContributor, rel: PathMap, root: Path | None) ->
     if not steps:
         return []
     return ["", f"# {contributor.image_title(root)}", *steps]
+
+
+def _runtime_copies(contributor: ImageContributor, rel: PathMap, root: Path | None) -> list[str]:
+    dirs = contributor.runtime_dirs()
+    if not dirs:
+        return []
+    return [
+        "",
+        f"# {contributor.image_title(root)}",
+        *(_copy([_dir(rel(src))], _dir(dst)) for src, dst in dirs),
+    ]
 
 
 def _steps(steps: Sequence[Step], rel: PathMap, root: Path | None, *, has_uv: bool) -> list[str]:
@@ -642,6 +670,7 @@ def _host_paths(image: Image, contributors: Sequence[ImageContributor]) -> list[
     paths = [Path(p) for step in image.steps for p in step.paths]
     for contributor in contributors:
         paths += contributor.host_paths()
+        paths += [src for src, _ in contributor.runtime_dirs()]
     return paths
 
 

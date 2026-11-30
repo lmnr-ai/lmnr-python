@@ -192,8 +192,8 @@ importers:
         specifier: ^1.25.0
         version: 1.25.0
       '@lmnr-ai/lmnr':
-        specifier: ^0.9.6
-        version: 0.9.6
+        specifier: ^0.9.8
+        version: 0.9.8
       '@slack/web-api':
         specifier: ^8.5.0
         version: 8.5.0
@@ -438,8 +438,8 @@ packages:
     resolution: {integrity: sha512-A8rqM+zSdHXf2rtH7dT4vEaJ6Nuv5uw77c1K3clcYEs5VByytQn5f00BHI73cVyVeKcHIXIh6Gpna1mpDgPM7A==}
     engines: {node: '>=18.0.0'}
 
-  '@lmnr-ai/lmnr@0.9.6':
-    resolution: {integrity: sha512-9rUeAtGc0KjYTpkVuZaT+5t1J892FGrSVB/IZgoEE+f+LHgh82fIbl5VKbWbFQ4WFRDKxQqYDXclgb22Gy5XoA==}
+  '@lmnr-ai/lmnr@0.9.8':
+    resolution: {integrity: sha512-ynlqkPJVmUbBwz3jumv64uV2AENrQQPeZipVW341DFDRSD2Pg45ALufB769uj4I2puZcExWKVDEjqNvW+H99HQ==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -1102,7 +1102,7 @@ snapshots:
       '@lmnr-ai/claude-code-proxy-linux-x64-musl': 0.1.24
       '@lmnr-ai/claude-code-proxy-win32-x64-msvc': 0.1.24
 
-  '@lmnr-ai/lmnr@0.9.6':
+  '@lmnr-ai/lmnr@0.9.8':
     dependencies:
       '@grpc/grpc-js': 1.14.7
       '@lmnr-ai/claude-code-proxy': 0.1.24
