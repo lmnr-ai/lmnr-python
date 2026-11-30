@@ -31,7 +31,7 @@ lmnr eval <file.py>           # Run evaluations
 lmnr datasets pull <id>       # Pull dataset
 ```
 
-- CI: `lint.yml` (ruff check + format check), `typecheck.yml` (basedpyright), `run-tests.yml` (pytest).
+- CI: `lint.yml` (ruff check + format check), `typecheck.yml` (basedpyright), `run-tests.yml` (pytest, plus the Harbor adapter tests in their own env: `integrations/harbor/AGENTS.md`).
 - `run-tests.yml` has `uv run --with <pkg>==X ...` overlay steps. `mcp==1.30.0` is permanent while mcp 1.x is supported: the dev pin is mcp 2.x and the 1.x instrumentation is a separate set of wrappers (`instrumentation/mcp/AGENTS.md`). The two `langfuse` overlays (4.x, 3.x) are permanent too: the Langfuse bridge supports three majors and the dev pin can only hold one (`bridges/langfuse/AGENTS.md`). Do not add more overlays without a reason of the same kind.
 - The husky pre-commit hook (`.husky/pre-commit`) runs `ruff check --fix` + `ruff format` on staged Python files and fails the commit if ruff changed anything; re-stage and commit again.
 
@@ -40,7 +40,7 @@ lmnr datasets pull <id>       # Pull dataset
 - Python `>=3.11` (`requires-python`).
 - ruff is the linter and formatter: 100-column lines, `target-version = "py311"`, `BLE001` ignored on purpose (instrumentation catches bare `Exception` so it never crashes the host app). There is no flake8 config; don't lint with it.
 - basedpyright reads `pyrightconfig.json`: `reportAny` / `reportExplicitAny` are off everywhere, and `tests/` also turns off `reportPrivateUsage` / `reportUnusedParameter`.
-- `examples/agent-evals` is a standalone project (own `uv.lock`, Harbor agent, Docker image) excluded from the uv workspace, ruff, and basedpyright. The docs' agent evaluations quickstart links to it and quotes some files verbatim, so keep the two in step when you change it.
+- `examples/agent-evals` is a standalone project (a pnpm TypeScript billing agent, no root Dockerfile; two `agent/eval.py` datasets: `billing` is the recommended setup (`Image` builder with `pnpm_install`, `Postgres` + `ClickHouse` with `case_fixture` seeds, a `Rystic("slack")` mirror, a function mock of the app's observed `incidents.list_recent`, `verify()` with an LLM judge whose `anthropic` is in `evals/pyproject.toml`, which the mock server's layer also gets: `mock_dependencies` defaults to the project's dependencies); `billing-alternatives` shows the other ways (`from_dockerfile`, `mock.http`, seeding in `setup()`, `run_command`, `grade_with_test_sh` in a separate verifier with a Postgres snapshot and a declared artifact)) excluded from the uv workspace, ruff, and basedpyright. The docs' agent evaluations quickstart links to it and quotes some files verbatim, so keep the two in step when you change it (the docs follow once lmnr and lmnr-cli are released). To run it against an unreleased SDK, `LMNR_EVAL_LMNR_SPEC=/repos/lmnr-python npx lmnr-cli eval run` (lmnr-cli `commands/eval/AGENTS.md`); in the agent sandbox unset the shell's `LMNR_PROJECT_API_KEY` / `LMNR_LOG_LEVEL` first, they win over the example's `.env`. Regenerate its `pnpm-lock.yaml` with the `packageManager` pnpm (`npx pnpm@<v> install --lockfile-only`). A local run of `billing` needs a Rystic key (`RYSTIC_TOKEN` in the shell or `.env`; lmnr-cli passes it to local runs of Rystic mirrors); function mocks need an `@lmnr-ai/lmnr` with mock support in the app (0.9.8+, what the example's lockfile pins), so to test an unreleased lmnr-ts, use a copy whose `package.json` points at a `pnpm pack` of it (`file:./lmnr-ai-lmnr.tgz`, plus an `add_file` of it before `pnpm_install`). Its migrations stay at the project root, where an app keeps them: services copy `migrations=` into the image (`src/lmnr/evals/AGENTS.md`, "Service runtime"), so `--remote` trials have them. The plugin sets `LMNR_TRAJECTORY_PATH` for agents even when it can't create the evaluation, so the TS app's `Laminar.initialize()` still runs local-only; lmnr-cli itself refuses a key Laminar rejects (exit 24) before building anything, so a local test needs a real key or one minted on the local stack. The Azure Foundry endpoint in the sandbox (`ANTHROPIC_FOUNDRY_*`, `x-api-key`, base URL `.../anthropic`) serves `claude-sonnet-5`.
 - Build backend is `uv_build`; `AGENTS.md` / `CLAUDE.md` are excluded from the sdist and wheel in `[tool.uv.build-backend]`.
 
 ## Architecture
@@ -52,6 +52,7 @@ lmnr datasets pull <id>       # Pull dataset
 - `client/` - HTTP clients (`LaminarClient`, `AsyncLaminarClient`) for API interactions
 - `debug/` - debug mode / replay (cross-language parity surface with the TS SDK)
 - `trajectory/` - lmnr-atif, Laminar's extension to Harbor's ATIF trajectory format (spec in `spec/lmnr-atif/`)
+- `mock/` - observe-level mocks: `@observe`d calls answered by an eval trial's mock server (`LMNR_MOCK_URL`, protocol in `spec/lmnr-mock/`); TS parity surface
 
 ### OpenTelemetry Layer (`src/lmnr/opentelemetry_lib/`)
 - `tracing/instruments.py` - `Instruments` enum listing all auto-instrumentable providers
@@ -63,7 +64,10 @@ lmnr datasets pull <id>       # Pull dataset
 - `evals.py` - `lmnr eval` command
 
 ### Integrations (`src/lmnr/integrations/`)
-- `harbor/` - Harbor `JobPlugin`
+- `harbor/` - Harbor `JobPlugin`; `harbor/runner.py` - `LaminarAgent` / `LaminarVerifier`, the only module importing Harbor at runtime
+
+### One-file eval runner (`src/lmnr/evals/`)
+- `EvalRunner`, `ctx`, the `Image` builder, services (`Postgres`, `ClickHouse`, `Valkey`, `Service.custom`), mirrors (`lmnr.evals.mirrors.Rystic`), mocks (`lmnr.evals.mock`, the in-container mock server, protocol in `spec/lmnr-mock/`), the Laminar image layer (`/opt/lmnr`, `relay.py`), `secret`, `python -m lmnr.evals.describe`; never imports Harbor
 
 ## Coding practices
 
@@ -75,6 +79,7 @@ lmnr datasets pull <id>       # Pull dataset
   - the import is heavy and needed only conditionally (e.g. behind an env var).
   Never for code organisation, and never for always-installed packages (`packaging`, `typing_extensions`, the OTel SDK, test-only dev dependencies inside their own test package).
 - **Don't silence `reportPrivateUsage` in `src/`.** It is a warning there, not an error (`tests/` turns it off), and each one marks a place that reaches into another library's internals, which is the first list to check when an upgrade breaks something. Silence real errors only. To use a module-private constant elsewhere, make it public instead.
+- **A `shared/` folder holds what is shared inside the module it belongs to**: `instrumentation/shared/` is for helpers used across instrumentations, `bridges/shared/` across bridges. Code one module owns stays in that module, even when a module elsewhere also uses it. If you find yourself importing helpers from a sibling module, it may be a sign to promote those helpers to `shared/` inside their parent.
 - Inside `src/lmnr`, import `Laminar` from `lmnr.sdk.laminar`, never `from lmnr import Laminar` (the package `__init__` imports everything).
 - Initializer registry injection and the `tracing/wrapper.py` leaf: `src/lmnr/opentelemetry_lib/tracing/AGENTS.md`.
 - **Logging:** always get loggers via `get_default_logger` (`sdk/log.py`); never hand-roll `logging.getLogger(...) + addHandler`, and keep `propagate=False`. Details: `src/lmnr/sdk/AGENTS.md`.
@@ -106,6 +111,8 @@ LMNR_BASE_URL         # API base URL (default: https://api.lmnr.ai)
 LMNR_RELEASE          # Release (git SHA) stamped on spans; auto-detected if unset
 LMNR_TRAJECTORY_PATH  # Write the run as an lmnr-atif (ATIF) file; local-only, no key needed. May contain {trace_id}, {pid}
 LMNR_TRAJECTORY_FORCE_EXPORT  # With LMNR_TRAJECTORY_PATH: also export spans to Laminar
+LMNR_MOCK_URL         # Set by eval trials with mocks: observed calls with a mocked key are answered by the mock server
+LMNR_MOCK_TIMEOUT_MS  # Per-call timeout for those (default 30000)
 LMNR_{INSTRUMENT}_{OPTION}  # Per-instrumentation options, e.g. LMNR_LANGGRAPH_RECORD_GRAPH=false; see tracing/AGENTS.md
 ```
 
@@ -114,8 +121,10 @@ LMNR_{INSTRUMENT}_{OPTION}  # Per-instrumentation options, e.g. LMNR_LANGGRAPH_R
 - `tests/AGENTS.md` - VCR cassettes, spy-test pattern, debug tests, known flakes
 - `src/lmnr/sdk/AGENTS.md` - logging, HTTP error reporting, `json_dumps` / bytes, eval trace type
 - `src/lmnr/sdk/debug/AGENTS.md` - debug mode / replay, TS parity
+- `src/lmnr/sdk/mock/AGENTS.md` - observe-level mocks: key resolution, fail-closed key fetch + backoff, args, best-effort return conversion, sync vs async clients, span attributes, TS parity, trajectory `mocked` flag
 - `src/lmnr/sdk/trajectory/AGENTS.md` - lmnr-atif spec location, version bumps, schema/doc/fixture sync, harbor validation
 - `src/lmnr/opentelemetry_lib/bridges/AGENTS.md` - `bridges=` option, the `LaminarBridge` contract shared with the TS SDK
+- `src/lmnr/opentelemetry_lib/bridges/langsmith/AGENTS.md` - LangSmith bridge: tap after LangSmith's sampling / redaction (`Client._create_run` / `_update_run`), replica dedupe, create/update merge, deterministic ids, LangChain-instrumentation parity (glue runs, small state, metadata), fixture corpus
 - `src/lmnr/opentelemetry_lib/bridges/langfuse/AGENTS.md` - Langfuse bridge: copy-on-end (never mutate Langfuse's spans), private provider, export-filter mirroring, usage/metadata shapes per langfuse major, version overlays in CI
 - `src/lmnr/opentelemetry_lib/tracing/AGENTS.md` - import-cycle wiring, tracing singleton + provider reuse, default instrument set, per-instrumentation options (`instrument_options`), span batching / export, release stamp, trajectory file (`LMNR_TRAJECTORY_PATH`), payload size limit
 - `src/lmnr/opentelemetry_lib/opentelemetry/instrumentation/AGENTS.md` - instrumentor structure, error status (exception events), GenAI message attributes
@@ -136,4 +145,5 @@ LMNR_{INSTRUMENT}_{OPTION}  # Per-instrumentation options, e.g. LMNR_LANGGRAPH_R
 - `src/lmnr/opentelemetry_lib/opentelemetry/instrumentation/openrouter/AGENTS.md`
 - `src/lmnr/opentelemetry_lib/opentelemetry/instrumentation/pydantic_ai/AGENTS.md`
 - `src/lmnr/opentelemetry_lib/opentelemetry/instrumentation/temporal/AGENTS.md`
-- `src/lmnr/integrations/harbor/AGENTS.md` - Harbor plugin
+- `src/lmnr/integrations/harbor/AGENTS.md` - Harbor plugin, `EvalRunner` adapters (`runner.py`), traced `verify()`
+- `src/lmnr/evals/AGENTS.md` - `EvalRunner` (`agent/eval.py` datasets): ctx, env / secrets precedence, describe JSON, no Harbor imports; the `Image` builder (compile order, build context, composition, determinism, golden tests), how services get into images (bundle stages vs vendor downloads), service runtime, mirrors / Rystic, the opt-in Docker tests; mocks (protocol, isolation rules, lifecycle, handlers) and the Laminar layer (contents, size, which `lmnr` it installs)

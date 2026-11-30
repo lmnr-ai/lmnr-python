@@ -6,7 +6,7 @@
 
 [project]
 name = "lmnr"
-version = "0.9.1"
+version = "0.9.4"
 description = "Python SDK for Laminar, the open-source observability platform for AI agents, with flow-1, its own model for agent trace analysis"
 keywords = ["laminar", "lmnr", "observability", "ai-agents", "agent-observability", "opentelemetry", "tracing", "evals"]
 authors = [
@@ -74,6 +74,7 @@ dev = [
   "langchain-openai==1.7.0",
   "langfuse==5.2.0",
   "langgraph==1.2.14",
+  "langsmith==0.16.2",
   "litellm==1.109.1",
   "mcp==2.3.0",
   "openai==3.44.0",

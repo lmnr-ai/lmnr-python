@@ -38,26 +38,6 @@ LF_OBSERVATION_COST_DETAILS = "langfuse.observation.cost_details"
 LF_OBSERVATION_LEVEL = "langfuse.observation.level"
 LF_OBSERVATION_STATUS_MESSAGE = "langfuse.observation.status_message"
 
-# Laminar keys with no OTel semconv constant. The others the bridge writes
-# (`gen_ai.input.messages`, `gen_ai.usage.input_tokens`, ...) come from
-# `opentelemetry.semconv._incubating.attributes.gen_ai_attributes`.
-GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS = "gen_ai.usage.cache_write.input_tokens"
-LLM_USAGE_TOTAL_TOKENS = "llm.usage.total_tokens"
-GEN_AI_USAGE_INPUT_COST = "gen_ai.usage.input_cost"
-GEN_AI_USAGE_OUTPUT_COST = "gen_ai.usage.output_cost"
-GEN_AI_USAGE_COST = "gen_ai.usage.cost"
-GEN_AI_REQUEST_REASONING_LEVEL = "gen_ai.request.reasoning.level"
-GEN_AI_REQUEST_REASONING_SUMMARY = "gen_ai.request.reasoning_summary"
-GEN_AI_REQUEST_SERVICE_TIER = "gen_ai.request.service_tier"
-
-# LangChain's `ls_provider` values that differ from the provider names in
-# Laminar's model prices.
-LS_PROVIDER_ALIASES = {
-    "amazon_bedrock": "bedrock",
-    "google_vertexai": "vertex_ai",
-    "google_genai": "gemini",
-}
-
 # Langfuse "observation types" that represent LLM calls. See
 # langfuse._client.constants.ObservationTypeGenerationLike. Any of these maps
 # to Laminar's LLM span type.
