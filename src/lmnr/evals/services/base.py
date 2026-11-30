@@ -35,6 +35,8 @@ if TYPE_CHECKING:
 # Where `collect` puts service state; `ctx.state(...)` reads it back.
 STATE_DIR = f"{ARTIFACTS_DIR}/state"
 HOST = "127.0.0.1"
+# Where a service's migrations are copied into the image (`<dir>/<service name>`).
+SCHEMA_DIR = "/usr/local/share/schema"
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -94,6 +96,12 @@ class Service:
 
     def install_steps(self, rel: PathMap) -> list[str]:
         """Final-image lines (`COPY --from`, users, dirs)."""
+        return []
+
+    def late_dirs(self) -> list[tuple[Path, str]]:
+        """Host folders copied in after the image's own steps, read in every
+        trial (`migrations`): they travel with the image, so `--remote` trials
+        have them wherever they live on the host."""
         return []
 
     # Run half

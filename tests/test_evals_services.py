@@ -17,6 +17,7 @@ import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 from typing_extensions import override
@@ -65,6 +66,7 @@ class RecordingEnvironment:
         self.commands: list[tuple[str, Any]] = []
         self.envs: list[dict[str, str] | None] = []
         self.payloads: dict[str, str] = {}
+        self.files: dict[str, str] = {}
 
     async def exec(self, command: str, cwd=None, env=None, timeout_sec=None, user=None) -> Any:
         relayed = RELAY_EXEC.match(command)
@@ -89,6 +91,7 @@ class RecordingEnvironment:
             return
         self.commands.append((f"upload {Path(source_path).name} -> {target_path}", None))
         self.envs.append(None)
+        self.files[target_path] = Path(source_path).read_text()
 
     async def upload_dir(self, source_dir, target_dir) -> None:
         self.commands.append((f"upload_dir {source_dir} -> {target_dir}", None))
@@ -267,6 +270,41 @@ def test_compiling_is_deterministic(tmp_path: Path):
     assert first.dockerfile_text == second.dockerfile_text
 
 
+def test_migrations_go_into_the_image_after_its_steps(tmp_path: Path):
+    """Read in every trial, so they travel with the image (on `--remote` the
+    host has only the evals folder), last so editing one rebuilds one layer."""
+    for folder in ("app", "db/migrations", "ch"):
+        (tmp_path / folder).mkdir(parents=True)
+    _ = (tmp_path / "ch" / "1_init.sql").write_text("SELECT 1;")
+    services = [
+        Postgres("16", migrations=str(tmp_path / "db" / "migrations")),
+        ClickHouse("25.8", migrations=str(tmp_path / "ch")),
+        Postgres(
+            "16", name="baked", port=5433, migrations=str(tmp_path / "ch"), migrate_at="build"
+        ),
+    ]
+    image = Image.python("3.13").add_dir(str(tmp_path / "app"), "/srv/app")
+    compiled = compile_image(image, services, fallback_dir=tmp_path)
+    text = compiled.dockerfile_text
+    assert compiled.context == tmp_path
+    app = text.index('COPY ["app/", "/srv/app/"]')
+    postgres = text.index('COPY ["db/migrations/", "/usr/local/share/schema/postgres/"]')
+    clickhouse = text.index('COPY ["ch/", "/usr/local/share/schema/clickhouse/"]')
+    assert app < postgres < clickhouse < text.index("WORKDIR /case")
+    # migrate_at="build" bakes a data dir instead.
+    assert "/usr/local/share/schema/baked" not in text
+    assert compiled.steps[-2:] == [
+        {
+            "origin": ANY,
+            "step": f"add_dir {tmp_path / 'db' / 'migrations'} -> /usr/local/share/schema/postgres",
+        },
+        {
+            "origin": ANY,
+            "step": f"add_dir {tmp_path / 'ch'} -> /usr/local/share/schema/clickhouse",
+        },
+    ]
+
+
 # Lifecycle
 
 
@@ -338,8 +376,10 @@ def test_postgres_commands(tmp_path: Path):
     assert "-c listen_addresses=127.0.0.1" in start
     # Bootstrap, migrations and the seed go through temp scripts, removed after.
     uploads = [c for c in commands if c.startswith("upload ") and c.endswith(".sh")]
-    assert any("upload_dir" in c for c in commands)
     assert len(uploads) == 3
+    # Migrations are applied from the image, never uploaded from the host.
+    assert not any("upload_dir" in c for c in commands)
+    assert any("/usr/local/share/schema/postgres" in text for text in env.files.values())
     assert all(
         c.startswith("bash /tmp/.") and "rm -f" in c
         for c in commands
@@ -360,8 +400,8 @@ def test_clickhouse_migrators(tmp_path: Path, migrator: str):
         environment=env, case=make_case(tmp_path), runner_dir=tmp_path, host_logs_dir=tmp_path / "a"
     )
     asyncio.run(start_services([ch], ctx))
-    uploads = [c for c, _ in env.commands if c.startswith("upload ")]
-    assert uploads
+    assert not any(c.startswith("upload_dir") for c, _ in env.commands)
+    assert any("/usr/local/share/schema/clickhouse" in text for text in env.files.values())
     stages = "\n".join(ch.bundle_stages(lambda p: str(p)))
     if migrator == "clickhouse-migrations":
         assert "FROM node:24-trixie-slim AS svc-clickhouse-migrations" in stages

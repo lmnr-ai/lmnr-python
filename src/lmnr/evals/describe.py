@@ -18,6 +18,7 @@ from typing import Any
 from lmnr.evals.artifacts import describe_artifacts
 from lmnr.evals.dependencies import resolve_mock_dependencies
 from lmnr.evals.errors import EvalConfigError
+from lmnr.evals.fixtures import static_seed_path
 from lmnr.evals.image import compile_image
 from lmnr.evals.layer import LAYER_PYTHON, LaminarLayer
 from lmnr.evals.paths import evals_root, loaded_modules
@@ -43,6 +44,7 @@ def describe(path: Path | str, layer_lmnr: str | None = None) -> dict[str, Any]:
         warnings = runner.validate()
 
     root = evals_root(path)
+    warnings += _seed_warnings(runner, root)
     if layer_lmnr is None:
         layer_lmnr = f"lmnr=={importlib.metadata.version('lmnr')}"
     mock_dependencies, dependency_warnings = resolve_mock_dependencies(
@@ -92,6 +94,23 @@ def describe(path: Path | str, layer_lmnr: str | None = None) -> dict[str, Any]:
             "build_contexts": layer.build_contexts(),
         },
     }
+
+
+def _seed_warnings(runner: type[EvalRunner], root: Path) -> list[str]:
+    """Plain-string seeds outside the evals folder. They are read on the host
+    in every trial, and on `eval run --remote` the host is Laminar's
+    orchestrator, which has only the evals folder lmnr-cli uploads."""
+    warnings: list[str] = []
+    for service in runner.services:
+        seed = static_seed_path(getattr(service, "seed_spec", None), service.base_dir)
+        if seed is not None and not (seed := seed.resolve()).is_relative_to(root):
+            warnings.append(
+                f"{runner.__name__}.services[{service.name!r}]: seed {seed} is outside the "
+                + f"evals folder {root}, which is all `eval run --remote` uploads, so remote "
+                + "trials won't find it. Move it into the evals folder, or into each case's "
+                + "tests/fixtures/ with case_fixture(...)."
+            )
+    return warnings
 
 
 def _class_chain(runner: type[EvalRunner], root: Path) -> list[dict[str, Any]]:

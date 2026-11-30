@@ -17,7 +17,15 @@ from lmnr.evals.errors import EvalConfigError
 from lmnr.evals.fixtures import SeedSpec, resolve_seed
 from lmnr.evals.image import PathMap
 from lmnr.evals.readiness import Readiness, cmd
-from lmnr.evals.services.base import HOST, EnvSpec, Service, heredoc, require_live, run_script
+from lmnr.evals.services.base import (
+    HOST,
+    SCHEMA_DIR,
+    EnvSpec,
+    Service,
+    heredoc,
+    require_live,
+    run_script,
+)
 from lmnr.evals.services.bundle import BUNDLE_DIR, install_check, stage
 
 if TYPE_CHECKING:
@@ -68,6 +76,10 @@ class Postgres(Service):
     `migrations` (`*.sql` in natural order, subfolders skipped) or the
     `migrate` command, then this case's `seed` (a `.sql` file).
 
+    - `migrations` is copied into the image after its own steps (to
+      `/usr/local/share/schema/<name>`) and applied from there, so the folder
+      can live anywhere on your machine, `--remote` trials have it too, and
+      editing a migration rebuilds only that last layer.
     - `migrate_at="build"` (SQL migrations only) runs them while the image is
       built, so trials start from a ready data directory.
     - `env`: variables to templates over `{url}`, `{host}`, `{port}`,
@@ -132,6 +144,17 @@ class Postgres(Service):
     def host_paths(self) -> list[Path]:
         migrations = self.migrations_dir()
         return [migrations] if migrations is not None and self.migrate_at == "build" else []
+
+    @override
+    def late_dirs(self) -> list[tuple[Path, str]]:
+        migrations = self.migrations_dir()
+        if migrations is None or self.migrate_at == "build":
+            return []
+        return [(migrations, self.migrations_path())]
+
+    def migrations_path(self) -> str:
+        """Where `migrations` is in the image (`migrate_at="setup"`)."""
+        return f"{SCHEMA_DIR}/{self.name}"
 
     @override
     def bundle_stages(self, rel: PathMap) -> list[str]:
@@ -217,20 +240,16 @@ runuser -u postgres -- "$pgbin/pg_ctl" -D "$PGDATA" -w -m fast stop"""
         if self.migrate_command is not None:
             _ = await ctx.container.sh(self.migrate_command, env=self.env(), timeout=600)
             return
-        migrations = self.migrations_dir()
-        if migrations is None or self.migrate_at == "build":
+        if self.migrations is None or self.migrate_at == "build":
             return
-        remote = f"/tmp/.{uuid.uuid4().hex[:12]}"
-        try:
-            await ctx.container.copy(migrations, remote)
-            _ = await run_script(
-                ctx,
-                self._migrations_shell(remote, self._conn("postgres")),
-                what=f"Migrations from {migrations} ({self.name})",
-                timeout=600,
-            )
-        finally:
-            _ = await ctx.container.sh(f"rm -rf {remote}", user="root", check=False)
+        # In the image (`late_dirs`), not copied from the host: on `--remote`
+        # the host is Laminar's orchestrator, which has only the evals folder.
+        _ = await run_script(
+            ctx,
+            self._migrations_shell(self.migrations_path(), self._conn("postgres")),
+            what=f"Migrations from {self.migrations_dir()} ({self.name})",
+            timeout=600,
+        )
 
     @override
     async def seed(self, ctx: AgentContext) -> None:

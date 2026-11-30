@@ -54,9 +54,19 @@ def resolve_seed(seed: SeedSpec, case: Case, base_dir: Path | None, owner: str) 
                 + "(case_fixture(..., required=True))."
             )
         return None
+    path = static_seed_path(seed, base_dir)
+    assert path is not None
+    if not path.is_file():
+        raise FileNotFoundError(f"{owner}: seed file {path} does not exist.")
+    return path
+
+
+def static_seed_path(seed: SeedSpec, base_dir: Path | None) -> Path | None:
+    """The host file of a plain-string seed (the same in every trial), or None
+    for no seed or a `case_fixture`."""
+    if seed is None or isinstance(seed, CaseFixture):
+        return None
     path = Path(seed)
     if not path.is_absolute():
         path = (base_dir or Path.cwd()) / path
-    if not path.is_file():
-        raise FileNotFoundError(f"{owner}: seed file {path} does not exist.")
     return path

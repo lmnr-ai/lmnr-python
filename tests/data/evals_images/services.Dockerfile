@@ -275,4 +275,7 @@ RUN need=$(cat /usr/local/share/.glibc-required-mailpit) && rm -f /usr/local/sha
 # service: Rystic slack-twin 1.4, CLI 0.0.93 (_shared/images.py:59)
 COPY --from=svc-slack /bundle/ /
 
+# service: ClickHouse 25.8 (_shared/images.py:42)
+COPY ["clickhouse/migrations/", "/usr/local/share/schema/clickhouse/"]
+
 WORKDIR /case

@@ -43,13 +43,13 @@ class BillingAlternativesEval(EvalRunner):
         Postgres(
             "17",
             database="billing",
-            migrations="../../migrations/postgres",
+            migrations="../../../db/migrations",
             snapshot=["credits"],
         ),
         ClickHouse(
             "25.8",
             database="usage",
-            migrations="../../migrations/clickhouse",
+            migrations="../../../clickhouse/migrations",
             config="../../../clickhouse/config.xml",
             users="../../../clickhouse/users.xml",
             env={"CLICKHOUSE_URL": "{url}", "CLICKHOUSE_DB": "{database}"},

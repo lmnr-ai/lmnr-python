@@ -260,6 +260,37 @@ def test_a_secret_in_env_declares_the_secret():
     assert runner.secret_names() == ["JUDGE", "APP"]
 
 
+def test_describe_warns_about_a_seed_outside_the_evals_folder(tmp_path: Path):
+    """A plain-string seed is read on the host in every trial, and `--remote`
+    uploads only the evals folder."""
+    _ = (tmp_path / "baseline.sql").write_text("select 1;")
+    path = write_eval(
+        tmp_path / "evals",
+        """
+        from lmnr.evals import EvalRunner, Image, Postgres, case_fixture
+
+        class SupportEval(EvalRunner):
+            image = Image.from_dockerfile("Dockerfile")
+            run_command = "true"
+            grade_with_test_sh = True
+            services = [
+                Postgres("16", seed="../../../baseline.sql"),
+                Postgres("16", name="inside", port=5433, seed="../seed.sql", env={"B": "{url}"}),
+                Postgres(
+                    "16", name="cases", port=5434, seed=case_fixture("s.sql"), env={"C": "{url}"}
+                ),
+            ]
+        """,
+    )
+    _ = (path.parent.parent / "seed.sql").write_text("select 1;")
+    warnings = describe(path)["warnings"]
+    assert len(warnings) == 1
+    assert warnings[0].startswith(
+        f"SupportEval.services['postgres']: seed {tmp_path / 'baseline.sql'} is outside the "
+        + f"evals folder {(tmp_path / 'evals').resolve()}"
+    )
+
+
 def test_describe_outputs_json_for_lmnr_cli(tmp_path: Path):
     path = write_eval(tmp_path, SUPPORT_EVAL)
     result = describe(path)
