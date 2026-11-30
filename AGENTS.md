@@ -79,6 +79,7 @@ lmnr datasets pull <id>       # Pull dataset
   - the import is heavy and needed only conditionally (e.g. behind an env var).
   Never for code organisation, and never for always-installed packages (`packaging`, `typing_extensions`, the OTel SDK, test-only dev dependencies inside their own test package).
 - **Don't silence `reportPrivateUsage` in `src/`.** It is a warning there, not an error (`tests/` turns it off), and each one marks a place that reaches into another library's internals, which is the first list to check when an upgrade breaks something. Silence real errors only. To use a module-private constant elsewhere, make it public instead.
+- **A `shared/` folder holds what is shared inside the module it belongs to**: `instrumentation/shared/` is for helpers used across instrumentations, `bridges/shared/` across bridges. Code one module owns stays in that module, even when a module elsewhere also uses it. If you find yourself importing helpers from a sibling module, it may be a sign to promote those helpers to `shared/` inside their parent.
 - Inside `src/lmnr`, import `Laminar` from `lmnr.sdk.laminar`, never `from lmnr import Laminar` (the package `__init__` imports everything).
 - Initializer registry injection and the `tracing/wrapper.py` leaf: `src/lmnr/opentelemetry_lib/tracing/AGENTS.md`.
 - **Logging:** always get loggers via `get_default_logger` (`sdk/log.py`); never hand-roll `logging.getLogger(...) + addHandler`, and keep `propagate=False`. Details: `src/lmnr/sdk/AGENTS.md`.
@@ -123,6 +124,7 @@ LMNR_{INSTRUMENT}_{OPTION}  # Per-instrumentation options, e.g. LMNR_LANGGRAPH_R
 - `src/lmnr/sdk/mock/AGENTS.md` - observe-level mocks: key resolution, fail-closed key fetch + backoff, args, best-effort return conversion, sync vs async clients, span attributes, TS parity, trajectory `mocked` flag
 - `src/lmnr/sdk/trajectory/AGENTS.md` - lmnr-atif spec location, version bumps, schema/doc/fixture sync, harbor validation
 - `src/lmnr/opentelemetry_lib/bridges/AGENTS.md` - `bridges=` option, the `LaminarBridge` contract shared with the TS SDK
+- `src/lmnr/opentelemetry_lib/bridges/langsmith/AGENTS.md` - LangSmith bridge: tap after LangSmith's sampling / redaction (`Client._create_run` / `_update_run`), replica dedupe, create/update merge, deterministic ids, LangChain-instrumentation parity (glue runs, small state, metadata), fixture corpus
 - `src/lmnr/opentelemetry_lib/bridges/langfuse/AGENTS.md` - Langfuse bridge: copy-on-end (never mutate Langfuse's spans), private provider, export-filter mirroring, usage/metadata shapes per langfuse major, version overlays in CI
 - `src/lmnr/opentelemetry_lib/tracing/AGENTS.md` - import-cycle wiring, tracing singleton + provider reuse, default instrument set, per-instrumentation options (`instrument_options`), span batching / export, release stamp, trajectory file (`LMNR_TRAJECTORY_PATH`), payload size limit
 - `src/lmnr/opentelemetry_lib/opentelemetry/instrumentation/AGENTS.md` - instrumentor structure, error status (exception events), GenAI message attributes

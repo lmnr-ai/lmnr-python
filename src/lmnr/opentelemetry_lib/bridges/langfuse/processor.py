@@ -33,10 +33,6 @@ from typing_extensions import override
 
 from lmnr.opentelemetry_lib.bridges.base import Bridge
 from lmnr.opentelemetry_lib.bridges.langfuse.attributes import (
-    GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS,
-    GEN_AI_USAGE_COST,
-    GEN_AI_USAGE_INPUT_COST,
-    GEN_AI_USAGE_OUTPUT_COST,
     LF_AS_ROOT,
     LF_LLM_OBSERVATION_TYPES,
     LF_METADATA_SESSION_ID,
@@ -62,8 +58,6 @@ from lmnr.opentelemetry_lib.bridges.langfuse.attributes import (
     LF_TRACE_SESSION_ID,
     LF_TRACE_TAGS,
     LF_TRACE_USER_ID,
-    LLM_USAGE_TOTAL_TOKENS,
-    LS_PROVIDER_ALIASES,
     OI_INPUT_VALUE,
     OI_LLM_INPUT_MESSAGES,
     OI_LLM_INVOCATION_PARAMETERS,
@@ -78,6 +72,16 @@ from lmnr.opentelemetry_lib.bridges.langfuse.attributes import (
     OI_TOKEN_PROMPT,
     OI_TOKEN_TOTAL,
 )
+from lmnr.opentelemetry_lib.bridges.shared.attributes import (
+    GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS,
+    GEN_AI_USAGE_COST,
+    GEN_AI_USAGE_INPUT_COST,
+    GEN_AI_USAGE_OUTPUT_COST,
+    LLM_USAGE_TOTAL_TOKENS,
+    LS_PROVIDER_ALIASES,
+    model_parameter_attributes,
+)
+from lmnr.opentelemetry_lib.bridges.shared.messages import normalize_messages
 from lmnr.opentelemetry_lib.tracing.attributes import (
     ASSOCIATION_PROPERTIES,
     SESSION_ID,
@@ -96,8 +100,6 @@ from .translate import (
     genai_output_from_langfuse,
     is_langfuse_span,
     is_openinference_span,
-    model_parameter_attributes,
-    normalize_messages,
     oi_collect_indexed,
     oi_message_to_genai,
     oi_tool_to_genai,
