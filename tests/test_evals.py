@@ -22,6 +22,7 @@ from unittest.mock import ANY
 import pytest
 from typing_extensions import override
 
+import lmnr.evals.context as evals_context
 from lmnr.evals import (
     AgentContext,
     Artifact,
@@ -778,6 +779,68 @@ async def test_copy_puts_host_files_and_dirs_in_the_container(tmp_path: Path):
     assert [c for c in env.calls if c[0] != "exec"] == [
         ("upload_file", ("rows.json", "/srv/data/rows.json")),
         ("upload_dir", (str(ctx.runner_dir / "fixtures"), "/srv/fixtures")),
+    ]
+
+
+def evals_folder_ctx(tmp_path: Path, env: FakeEnvironment) -> AgentContext:
+    """A trial of `tmp_path/evals/support/agent/eval.py`: the evals folder is
+    `tmp_path/evals`, and `tmp_path/db` is outside it."""
+    runner_dir = tmp_path / "evals" / "support" / "agent"
+    runner_dir.mkdir(parents=True)
+    return AgentContext(
+        environment=env,
+        case=make_case(tmp_path),
+        runner_dir=runner_dir,
+        host_logs_dir=tmp_path / "trial" / "agent",
+    )
+
+
+@pytest.mark.asyncio
+async def test_missing_host_path_outside_the_evals_folder_on_a_remote_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The orchestrator (the host of a remote run) has only the evals folder."""
+    monkeypatch.setenv(evals_context.REMOTE_RUN_ENV, "upload-1")
+    ctx = evals_folder_ctx(tmp_path, FakeEnvironment())
+    with pytest.raises(FileNotFoundError) as error:
+        await ctx.container.copy(ctx.runner_dir / "../../../db", "/srv/db")
+    assert str(error.value).startswith(
+        f"copy: {tmp_path / 'db'} does not exist. It is outside the evals folder "
+        + f"({tmp_path / 'evals'}), and on `eval run --remote` the host is Laminar's orchestrator"
+    )
+    # Inside the folder, or locally, a missing file is just missing.
+    with pytest.raises(FileNotFoundError) as error:
+        _ = await ctx.container.run_file(ctx.runner_dir / "seed.sh")
+    assert str(error.value) == f"run_file: {ctx.runner_dir / 'seed.sh'} does not exist."
+    monkeypatch.delenv(evals_context.REMOTE_RUN_ENV)
+    with pytest.raises(FileNotFoundError) as error:
+        await ctx.container.copy(tmp_path / "db", "/srv/db")
+    assert str(error.value) == f"copy: {tmp_path / 'db'} does not exist."
+
+
+@pytest.mark.asyncio
+async def test_relative_host_path_outside_the_evals_folder_warns_once_locally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.delenv(evals_context.REMOTE_RUN_ENV, raising=False)
+    monkeypatch.setattr(evals_context, "_warned_outside", set())
+    warnings: list[str] = []
+    monkeypatch.setattr(evals_context.logger, "warning", warnings.append)
+    ctx = evals_folder_ctx(tmp_path, FakeEnvironment())
+    (tmp_path / "db").mkdir()
+    _ = (ctx.runner_dir / "rows.json").write_text("[]")
+    # Relative paths resolve against the calling file's dir: this test's.
+    here = Path(__file__).parent
+    for _ in range(2):
+        await ctx.container.copy(os.path.relpath(tmp_path / "db", here), "/srv/db")
+    # Absolute paths (often made by the run itself) and paths inside the folder don't warn.
+    await ctx.container.copy(tmp_path / "db", "/srv/db")
+    await ctx.container.copy(os.path.relpath(ctx.runner_dir / "rows.json", here), "/srv/rows.json")
+    assert warnings == [
+        f"copy: {tmp_path / 'db'} is outside the evals folder ({tmp_path / 'evals'}). It works "
+        + "locally, but `eval run --remote` uploads only that folder, so remote trials won't "
+        + "find it. Move it into the evals folder, or add it to the image "
+        + "(Image.add_file / add_dir) and use it from there."
     ]
 
 
