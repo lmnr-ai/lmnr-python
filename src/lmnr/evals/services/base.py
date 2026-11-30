@@ -98,10 +98,10 @@ class Service:
         """Final-image lines (`COPY --from`, users, dirs)."""
         return []
 
-    def late_dirs(self) -> list[tuple[Path, str]]:
-        """Host folders copied in after the image's own steps, read in every
-        trial (`migrations`): they travel with the image, so `--remote` trials
-        have them wherever they live on the host."""
+    def runtime_dirs(self) -> list[tuple[Path, str]]:
+        """Host folders read in every trial (`migrations`), with where they go
+        in the image: they ship with it, so `--remote` trials have them
+        wherever they live on the host."""
         return []
 
     # Run half

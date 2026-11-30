@@ -102,7 +102,7 @@ class LaminarLayer:
     def host_paths(self) -> list[Path]:
         return []
 
-    def late_dirs(self) -> list[tuple[Path, str]]:
+    def runtime_dirs(self) -> list[tuple[Path, str]]:
         return []
 
     def build_contexts(self) -> dict[str, str]:

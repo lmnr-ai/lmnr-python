@@ -216,7 +216,7 @@ record_glibc_needed {self.name}-migrations {tool}/node {tool}/libs"""
         return [path for path, _ in self._overrides()]
 
     @override
-    def late_dirs(self) -> list[tuple[Path, str]]:
+    def runtime_dirs(self) -> list[tuple[Path, str]]:
         migrations = self.migrations_dir()
         return [] if migrations is None else [(migrations, self.migrations_path())]
 
@@ -252,7 +252,7 @@ record_glibc_needed {self.name}-migrations {tool}/node {tool}/libs"""
     async def migrate(self, ctx: AgentContext) -> None:
         if self.migrations is None:
             return
-        # In the image (`late_dirs`), not copied from the host: on `--remote`
+        # In the image (`runtime_dirs`), not copied from the host: on `--remote`
         # the host is Laminar's orchestrator, which has only the evals folder.
         folder = self.migrations_path()
         if self._uses_tool():

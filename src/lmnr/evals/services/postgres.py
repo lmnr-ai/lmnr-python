@@ -146,7 +146,7 @@ class Postgres(Service):
         return [migrations] if migrations is not None and self.migrate_at == "build" else []
 
     @override
-    def late_dirs(self) -> list[tuple[Path, str]]:
+    def runtime_dirs(self) -> list[tuple[Path, str]]:
         migrations = self.migrations_dir()
         if migrations is None or self.migrate_at == "build":
             return []
@@ -242,7 +242,7 @@ runuser -u postgres -- "$pgbin/pg_ctl" -D "$PGDATA" -w -m fast stop"""
             return
         if self.migrations is None or self.migrate_at == "build":
             return
-        # In the image (`late_dirs`), not copied from the host: on `--remote`
+        # In the image (`runtime_dirs`), not copied from the host: on `--remote`
         # the host is Laminar's orchestrator, which has only the evals folder.
         _ = await run_script(
             ctx,
