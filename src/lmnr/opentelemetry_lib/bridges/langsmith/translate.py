@@ -2,7 +2,8 @@
 
 A run's fields are what LangSmith's client is about to send (`create_run` /
 `update_run` after sampling and redaction), already reduced to JSON data. No
-LangSmith or LangChain import here; `runs.py` calls into these.
+LangSmith import here, and LangChain only for LangChain's runs
+(`_small_state`); `runs.py` calls into these.
 """
 
 from __future__ import annotations
@@ -29,19 +30,16 @@ from opentelemetry.semconv._incubating.attributes.gen_ai_attributes import (
 )
 from opentelemetry.util.types import AttributeValue
 
-from lmnr.opentelemetry_lib.bridges.langfuse.attributes import (
+from lmnr.opentelemetry_lib.bridges.shared.attributes import (
     GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS,
     GEN_AI_USAGE_COST,
     GEN_AI_USAGE_INPUT_COST,
     GEN_AI_USAGE_OUTPUT_COST,
     LLM_USAGE_TOTAL_TOKENS,
     LS_PROVIDER_ALIASES,
-)
-from lmnr.opentelemetry_lib.bridges.langfuse.translate import (
     model_parameter_attributes,
-    normalize_messages,
 )
-from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.chain_state import small_state
+from lmnr.opentelemetry_lib.bridges.shared.messages import normalize_messages
 from lmnr.opentelemetry_lib.tracing.attributes import (
     ASSOCIATION_PROPERTIES,
     SESSION_ID,
@@ -317,6 +315,17 @@ def llm_output(outputs: Any) -> list[Any] | None:
     return None
 
 
+def _small_state(payload: Any) -> dict[str, Any]:
+    """The LangChain instrumentation's `small_state`. Imported here, not at the
+    top: that package's `__init__` imports `langchain_core`, which may be
+    missing, and a LangChain run only exists where it is installed."""
+    from lmnr.opentelemetry_lib.opentelemetry.instrumentation.langchain.chain_state import (
+        small_state,
+    )
+
+    return small_state(payload)
+
+
 def input_attributes(
     run_type: str | None,
     inputs: Any,
@@ -343,7 +352,7 @@ def input_attributes(
                 out[GEN_AI_TOOL_DEFINITIONS] = json_dumps(tools)
             return out
     if is_langchain and run_type == "chain":
-        kept = small_state(inputs)
+        kept = _small_state(inputs)
         return {SPAN_INPUT: json_dumps(kept)} if kept else {}
     return {SPAN_INPUT: json_dumps(inputs)}
 
@@ -359,7 +368,7 @@ def output_attributes(
         if messages is not None:
             return {GEN_AI_OUTPUT_MESSAGES: json_dumps(normalize_messages(messages, True))}
     if is_langchain and run_type == "chain":
-        kept = small_state(outputs)
+        kept = _small_state(outputs)
         return {SPAN_OUTPUT: json_dumps(kept)} if kept else {}
     return {SPAN_OUTPUT: json_dumps(outputs)}
 

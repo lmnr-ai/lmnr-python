@@ -27,6 +27,7 @@ from opentelemetry.trace import (
 )
 from opentelemetry.util.types import AttributeValue
 
+from lmnr.opentelemetry_lib.opentelemetry.instrumentation.langchain.chain_state import small_state
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.langchain.span_utils import (
     retriever_output,
     sanitize_metadata,
@@ -38,7 +39,6 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.langchain.span_utils i
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.langchain.vendor_detection import (
     detect_vendor_from_class,
 )
-from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.chain_state import small_state
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.context_keys import (
     LANGGRAPH_TOPOLOGY,
 )

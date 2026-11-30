@@ -1,7 +1,7 @@
-"""Which parts of a LangChain / LangGraph chain payload are worth recording.
+"""Which parts of a chain payload are worth recording.
 
-Shared by the LangChain instrumentation and the LangSmith bridge, which
-records the same runs from LangSmith's side. No LangChain import here.
+No LangChain import, so the LangSmith bridge, which records the same runs from
+LangSmith's side, can use it too.
 """
 
 from __future__ import annotations

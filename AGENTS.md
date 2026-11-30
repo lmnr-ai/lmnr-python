@@ -79,6 +79,7 @@ lmnr datasets pull <id>       # Pull dataset
   - the import is heavy and needed only conditionally (e.g. behind an env var).
   Never for code organisation, and never for always-installed packages (`packaging`, `typing_extensions`, the OTel SDK, test-only dev dependencies inside their own test package).
 - **Don't silence `reportPrivateUsage` in `src/`.** It is a warning there, not an error (`tests/` turns it off), and each one marks a place that reaches into another library's internals, which is the first list to check when an upgrade breaks something. Silence real errors only. To use a module-private constant elsewhere, make it public instead.
+- **A `shared/` folder holds what is shared inside the module it belongs to**: `instrumentation/shared/` is for helpers used across instrumentations, `bridges/shared/` across bridges. Code one module owns stays in that module, even when a module elsewhere also uses it. If you find yourself importing helpers from a sibling module, it may be a sign to promote those helpers to `shared/` inside their parent.
 - Inside `src/lmnr`, import `Laminar` from `lmnr.sdk.laminar`, never `from lmnr import Laminar` (the package `__init__` imports everything).
 - Initializer registry injection and the `tracing/wrapper.py` leaf: `src/lmnr/opentelemetry_lib/tracing/AGENTS.md`.
 - **Logging:** always get loggers via `get_default_logger` (`sdk/log.py`); never hand-roll `logging.getLogger(...) + addHandler`, and keep `propagate=False`. Details: `src/lmnr/sdk/AGENTS.md`.
