@@ -512,7 +512,8 @@ def _assert_chat_span(span: ReadableSpan) -> None:
     assert attrs["gen_ai.usage.reasoning.output_tokens"] == 2
     assert attrs["gen_ai.usage.cache_read.input_tokens"] == 4
     assert attrs["gen_ai.response.model"] == "fake-model-1"
-    assert attrs["gen_ai.request.model"] == "fake-model-1"
+    # The fake model has no request model, and the response's doesn't stand in
+    assert "gen_ai.request.model" not in attrs
     assert attrs["gen_ai.response.id"] == "msg_1"
 
 

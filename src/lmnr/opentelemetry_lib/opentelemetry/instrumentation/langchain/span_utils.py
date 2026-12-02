@@ -181,8 +181,8 @@ def set_request_attributes(
     serialized: Mapping[str, Any] | None,
     metadata: Mapping[str, Any] | None,
     kwargs: Mapping[str, Any],
-) -> str | None:
-    """Record the request model and sampling params. Returns the request model."""
+) -> None:
+    """Record the request model and sampling params."""
     invocation_params = _as_mapping(kwargs.get("invocation_params"))
     # Some integrations nest the provider params one level deeper
     params = _as_mapping(invocation_params.get("params")) or invocation_params
@@ -235,8 +235,6 @@ def set_request_attributes(
                 definition["parameters"] = parameters
             tool_definitions.append(definition)
         set_span_attribute(span, "gen_ai.tool.definitions", json_dumps(tool_definitions))
-
-    return model
 
 
 def set_chat_request(span: Span, messages: Sequence[Sequence[BaseMessage]]) -> None:
@@ -339,11 +337,9 @@ def _response_model_and_id(response: LLMResult) -> tuple[str | None, str | None]
     return model, response_id if isinstance(response_id, str) and response_id else None
 
 
-def set_response_attributes(span: Span, response: LLMResult, request_model: str | None) -> None:
+def set_response_attributes(span: Span, response: LLMResult) -> None:
     model, response_id = _response_model_and_id(response)
-    set_span_attribute(span, "gen_ai.response.model", model or request_model)
-    if request_model is None:
-        set_span_attribute(span, "gen_ai.request.model", model)
+    set_span_attribute(span, "gen_ai.response.model", model)
     set_span_attribute(span, "gen_ai.response.id", response_id)
     _set_usage(span, response)
 

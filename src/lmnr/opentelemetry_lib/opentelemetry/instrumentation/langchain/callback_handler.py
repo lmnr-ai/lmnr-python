@@ -172,7 +172,6 @@ class _Run:
     isolated_token: Token[Context] | None = None
     global_tokens: list[object] = field(default_factory=list)
     suppress_flag: _SuppressWhileRunning | None = None
-    request_model: str | None = None
 
 
 def _detach_global(token: object) -> None:
@@ -499,9 +498,7 @@ class LaminarCallbackHandler(BaseCallbackHandler):
             suppress_downstream=True,
         )
         if span is not None:
-            self._runs[run_id].request_model = set_request_attributes(
-                span, serialized, metadata, kwargs
-            )
+            set_request_attributes(span, serialized, metadata, kwargs)
         return span
 
     def _set_output(self, run_id: UUID, output: Any) -> None:
@@ -622,7 +619,7 @@ class LaminarCallbackHandler(BaseCallbackHandler):
         try:
             run = self._runs.get(run_id)
             if run is not None and run.span is not None:
-                set_response_attributes(run.span, response, run.request_model)
+                set_response_attributes(run.span, response)
         finally:
             self._end_run(run_id)
 

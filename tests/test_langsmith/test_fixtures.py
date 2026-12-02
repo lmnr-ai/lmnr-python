@@ -291,8 +291,8 @@ def _ai_message(content: str, usage: dict[str, Any]) -> dict[str, Any]:
 
 def test_langchain_llm_run_matches_the_instrumentation(laminar: Laminar) -> None:
     # A batch of two generations: usage and finish reasons over all of them,
-    # thinking settings from the invocation params, and the request model
-    # standing in for a response model the result doesn't report
+    # thinking settings from the invocation params, and no response model when
+    # the result doesn't report one (the request model doesn't stand in)
     usage = {
         "input_tokens": 10,
         "output_tokens": 5,
@@ -342,7 +342,7 @@ def test_langchain_llm_run_matches_the_instrumentation(laminar: Laminar) -> None
     assert a["gen_ai.request.thinking_type"] == "enabled"
     assert a["gen_ai.request.thinking_budget"] == 1024
     assert a["gen_ai.request.model"] == "claude-x"
-    assert a["gen_ai.response.model"] == "claude-x"
+    assert "gen_ai.response.model" not in a
     assert a["gen_ai.system"] == "anthropic"
 
 

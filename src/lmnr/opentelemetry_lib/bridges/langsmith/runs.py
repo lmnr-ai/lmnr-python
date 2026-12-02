@@ -31,10 +31,6 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import Span as SDKSpan
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.util.instrumentation import InstrumentationScope
-from opentelemetry.semconv._incubating.attributes.gen_ai_attributes import (
-    GEN_AI_REQUEST_MODEL,
-    GEN_AI_RESPONSE_MODEL,
-)
 from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, TraceFlags
 from opentelemetry.util.types import AttributeValue
 
@@ -396,12 +392,6 @@ class LangSmithRunRecorder:
         if run_type in LLM_RUN_TYPES:
             attributes.update(response_attributes(outputs))
             attributes.update(usage_attributes(outputs, metadata))
-            # Each model stands in for the other, as in the LangChain
-            # instrumentation
-            if GEN_AI_RESPONSE_MODEL not in attributes and GEN_AI_REQUEST_MODEL in attributes:
-                attributes[GEN_AI_RESPONSE_MODEL] = attributes[GEN_AI_REQUEST_MODEL]
-            if GEN_AI_REQUEST_MODEL not in attributes and GEN_AI_RESPONSE_MODEL in attributes:
-                attributes[GEN_AI_REQUEST_MODEL] = attributes[GEN_AI_RESPONSE_MODEL]
         attributes.update(
             tool_attributes(cast(str | None, run_type), str(run.get("name") or "run"), extra)
         )
