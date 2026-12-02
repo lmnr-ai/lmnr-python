@@ -28,7 +28,6 @@ from typing import Any, cast
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import Span as SDKSpan
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.util.instrumentation import InstrumentationScope
 from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, TraceFlags
@@ -49,6 +48,8 @@ from lmnr.opentelemetry_lib.bridges.langsmith.translate import (
     tool_attributes,
     usage_attributes,
 )
+from lmnr.opentelemetry_lib.bridges.shared.ids import fnv1a_64, ids_path_entry
+from lmnr.opentelemetry_lib.bridges.shared.spans import BridgeSpan
 from lmnr.opentelemetry_lib.tracing import span_limits
 from lmnr.opentelemetry_lib.tracing.attributes import (
     ASSOCIATION_PROPERTIES,
@@ -78,17 +79,10 @@ LANGSMITH_RUN_INCOMPLETE = "langsmith.run.incomplete"
 MAX_OPEN_RUNS = 10_000
 MAX_FINISHED_RUNS = 10_000
 
-_FNV_OFFSET = 0xCBF29CE484222325
-_FNV_PRIME = 0x100000001B3
-_MASK_64 = 0xFFFFFFFFFFFFFFFF
-
 
 def span_id_for(run_id: str) -> int:
     """64-bit FNV-1a of the run UUID's canonical text. Same as the TS SDK."""
-    value = _FNV_OFFSET
-    for byte in str(run_id).lower().encode():
-        value = ((value ^ byte) * _FNV_PRIME) & _MASK_64
-    return value or 1
+    return fnv1a_64(str(run_id))
 
 
 def trace_id_for(trace_uuid: str) -> int:
@@ -97,11 +91,6 @@ def trace_id_for(trace_uuid: str) -> int:
         return uuid.UUID(str(trace_uuid)).int or 1
     except ValueError:
         return span_id_for(trace_uuid)
-
-
-def _ids_path_entry(span_id: int) -> str:
-    # Laminar writes span ids into `ids_path` in UUID form.
-    return str(uuid.UUID(int=span_id))
 
 
 def _time_ns(value: Any) -> int | None:
@@ -125,11 +114,6 @@ def _time_ns(value: Any) -> int | None:
 
 def _dict(value: Any) -> dict[str, Any]:
     return cast(dict[str, Any], value) if isinstance(value, dict) else {}
-
-
-class _BridgeSpan(SDKSpan):
-    """A span built from a finished run. The SDK only lets subclasses of
-    `Span` be constructed directly; tracers can't take explicit ids."""
 
 
 @dataclass
@@ -239,7 +223,7 @@ class LangSmithRunRecorder:
                 trace_id,
                 span_id,
                 [*parent_path, name],
-                [*parent_ids_path, _ids_path_entry(span_id)],
+                [*parent_ids_path, ids_path_entry(span_id)],
             )
         open_run = _OpenRun(
             node=node,
@@ -400,7 +384,7 @@ class LangSmithRunRecorder:
             if open_run.parent_span_id is not None
             else None
         )
-        span = _BridgeSpan(
+        span = BridgeSpan(
             name=str(run.get("name") or "run"),
             context=SpanContext(
                 trace_id=node.trace_id,

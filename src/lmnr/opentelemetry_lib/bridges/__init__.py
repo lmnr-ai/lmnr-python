@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from lmnr.opentelemetry_lib.bridges.base import Bridge, BridgeContext, LaminarBridge
+from lmnr.opentelemetry_lib.bridges.braintrust import BraintrustBridge
 from lmnr.opentelemetry_lib.bridges.langfuse import LangfuseBridge
 from lmnr.opentelemetry_lib.bridges.langsmith import LangSmithBridge
 from lmnr.opentelemetry_lib.tracing.instruments import Instruments
@@ -18,6 +19,7 @@ logger = get_default_logger(__name__)
 _BRIDGES: dict[Bridge, LaminarBridge] = {
     Bridge.LANGFUSE: LangfuseBridge(),
     Bridge.LANGSMITH: LangSmithBridge(),
+    Bridge.BRAINTRUST: BraintrustBridge(),
 }
 
 
