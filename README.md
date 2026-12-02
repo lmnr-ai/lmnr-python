@@ -13,10 +13,12 @@ Check our [open-source repo](https://github.com/lmnr-ai/lmnr) and don't forget t
 
 ## Quickstart
 
-First, install the package, specifying the extras you want to use.
+First, install the package:
 
 ```sh
 uv add lmnr
+# or
+pip install lmnr
 ```
 
 Initialize Laminar in your code:
@@ -104,12 +106,12 @@ def handle_user_request(topic: str):
 
 ### Automatic instrumentation
 
-Laminar allows you to automatically instrument majority of the most popular LLM, Vector DB, database, requests, and other libraries.
+Laminar automatically instruments the most popular LLM provider SDKs, agent frameworks, and browser-automation libraries.
 
 If you want to automatically instrument a default set of libraries, then simply do NOT pass `instruments` argument to `.initialize()`.
-See the full list of available instrumentations in the [enum](https://github.com/lmnr-ai/lmnr-python/blob/main/src/lmnr/opentelemetry_lib/instruments.py).
+See the full list of available instrumentations in the [enum](https://github.com/lmnr-ai/lmnr-python/blob/main/src/lmnr/opentelemetry_lib/tracing/instruments.py).
 
-If you want to automatically instrument only specific LLM, Vector DB, or other
+If you want to automatically instrument only specific LLM or other
 calls with OpenTelemetry-compatible instrumentation, then pass the appropriate instruments to `.initialize()`.
 For example, if you want to only instrument OpenAI and Anthropic, then do the following:
 
@@ -124,8 +126,6 @@ Laminar.initialize(
 
 If you want to fully disable any kind of autoinstrumentation, pass an empty set as `instruments=set()` to `.initialize()`. 
 
-Autoinstrumentations are provided by Traceloop's [OpenLLMetry](https://github.com/traceloop/openllmetry).
-
 ## Evaluations
 
 ### Quickstart
@@ -133,6 +133,8 @@ Autoinstrumentations are provided by Traceloop's [OpenLLMetry](https://github.co
 Install the package:
 
 ```sh
+uv add lmnr
+# or
 pip install lmnr
 ```
 

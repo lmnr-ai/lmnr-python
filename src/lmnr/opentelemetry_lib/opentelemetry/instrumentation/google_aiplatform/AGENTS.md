@@ -1,6 +1,6 @@
 # google_aiplatform instrumentation
 
-Instruments the `vertexai` SDK shipped inside `google-cloud-aiplatform` (`vertexai.generative_models` and the legacy `vertexai.language_models`). Ported from OpenLLMetry's `opentelemetry-instrumentation-vertexai`, which we no longer depend on. "vertexai" is the legacy name: `Instruments.VERTEXAI` is an enum ALIAS of `Instruments.GOOGLE_AIPLATFORM` (same value), and the `lmnr[vertexai]` extra is kept as an empty no-op so old install commands still resolve.
+Instruments the `vertexai` SDK shipped inside `google-cloud-aiplatform` (`vertexai.generative_models` and the legacy `vertexai.language_models`). "vertexai" is the legacy name: `Instruments.VERTEXAI` is an enum ALIAS of `Instruments.GOOGLE_AIPLATFORM` (same value).
 
 ## What is wrapped
 

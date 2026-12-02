@@ -1,9 +1,5 @@
 # Laminar Python
 
-# If you are looking for information about possible extras installations,
-# i.e. what you can pass into `pip install 'lmnr[extra1,extra2]'`, please see the
-# `[project.optional-dependencies]` section below.
-
 [project]
 name = "lmnr"
 version = "0.9.4"

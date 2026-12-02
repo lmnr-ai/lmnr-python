@@ -603,6 +603,7 @@ name = "evals"
 version = "0"
 dependencies = [
     "anthropic>=2.4.0",
+    # lmnr is dropped even when the spec carries an extra.
     "lmnr[all]>=0.8",
     "pydantic",
     "shared-lib",

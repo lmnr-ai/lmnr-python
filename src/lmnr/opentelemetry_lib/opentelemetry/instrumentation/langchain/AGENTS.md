@@ -1,6 +1,6 @@
 # langchain/
 
-Native port of OpenLLMetry's `opentelemetry-instrumentation-langchain` (we no longer depend on it; `lmnr[langchain]` is an empty extra). The traceloop `Config` singleton, metrics, events, tiktoken token counting, image upload and `traceloop.*` attributes were dropped on purpose; don't bring them back.
+Instruments LangChain (`langchain-core` callbacks) with Laminar's own spans and attributes.
 
 ## Design
 
