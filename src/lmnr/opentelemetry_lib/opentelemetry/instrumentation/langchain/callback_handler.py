@@ -544,7 +544,7 @@ class LaminarCallbackHandler(BaseCallbackHandler):
         # A root one is kept, or each step of a bare `chain.invoke()` would
         # start a trace of its own.
         if self._has_run(parent_run_id) and _is_glue_run(name):
-            _ = self._start_run(run_id, parent_run_id, name, skip=True)
+            _ = self._start_run(run_id, parent_run_id, name, metadata=metadata, skip=True)
             return
         span = self._start_chain_like(run_id, parent_run_id, name, tags, metadata, kwargs)
         if span is not None:

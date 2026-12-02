@@ -14,7 +14,7 @@ from langchain_core.language_models.fake_chat_models import (
 )
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.retrievers import BaseRetriever
-from langchain_core.runnables import RunnableLambda
+from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tools import Tool, tool
 from langchain_openai import ChatOpenAI
 from langgraph.graph import START, StateGraph
@@ -906,6 +906,25 @@ def test_langsmith_thread_keys_are_read_in_order(span_exporter: InMemorySpanExpo
     )
 
     assert _attrs(span_exporter.get_finished_spans()[0])[SESSION_KEY] == "s"
+
+
+def test_nested_glue_run_thread_is_the_session(span_exporter: InMemorySpanExporter):
+    # A skipped glue run that brings its own thread still puts it on the
+    # context code in its body runs under (Bugbot, PR #466)
+    @observe(name="inner")
+    def inner(x: str) -> str:
+        return x
+
+    def outer(x: str, config: RunnableConfig) -> str:
+        glue = RunnableLambda[str, str](lambda y: inner(y))
+        return glue.invoke(x, config={**config, "metadata": {"thread_id": "thread-1"}})
+
+    _ = RunnableLambda(outer, name="outer").invoke("hi")
+
+    spans = span_exporter.get_finished_spans()
+    assert sorted(span.name for span in spans) == ["inner", "outer.workflow"]
+    assert _attrs(_span(spans, "inner"))[SESSION_KEY] == "thread-1"
+    assert SESSION_KEY not in _attrs(_span(spans, "outer.workflow"))
 
 
 def test_outer_session_wins_over_thread_id(span_exporter: InMemorySpanExporter):
