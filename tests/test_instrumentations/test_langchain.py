@@ -27,6 +27,7 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 from pydantic import SecretStr
+from typing_extensions import override
 
 from lmnr import InstrumentOptions, Laminar, observe
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.langchain import callback_handler
@@ -329,7 +330,10 @@ def test_chain(span_exporter: InMemorySpanExporter):
     for span in (root, double):
         assert "lmnr.span.input" not in _attrs(span)
     assert "lmnr.span.output" not in _attrs(root)
-    assert _attrs(double)["langchain.tags"] == ("seq:step:2",)
+    # LangChain's step tags are not the user's
+    for span in spans:
+        assert "lmnr.association.properties.tags" not in _attrs(span)
+        assert "langchain.tags" not in _attrs(span)
 
 
 def _glue_chain() -> Any:
@@ -480,7 +484,9 @@ def _assert_chat_span(span: ReadableSpan) -> None:
     assert span.name == "FakeMessagesListChatModel.chat"
     assert attrs["lmnr.span.type"] == "LLM"
     assert attrs["gen_ai.operation.name"] == "chat"
-    assert attrs["gen_ai.system"] == "langchain"
+    # LangChain's own `ls_provider`, derived from the class name for models
+    # that don't set one
+    assert attrs["gen_ai.system"] == "fakemessageslistchatmodel"
     assert json.loads(cast(str, attrs["gen_ai.input.messages"])) == [
         {"role": "system", "parts": [{"type": "text", "content": "Be brief."}]},
         {"role": "user", "parts": [{"type": "text", "content": "What is 2+2?"}]},
@@ -950,6 +956,109 @@ def test_no_thread_no_session(span_exporter: InMemorySpanExporter):
     _ = _build_graph().invoke({"messages": [HumanMessage(content="hi")]})  # pyright: ignore[reportUnknownMemberType]
 
     assert all(SESSION_KEY not in _attrs(span) for span in span_exporter.get_finished_spans())
+
+
+USER_KEY = "lmnr.association.properties.user_id"
+TAGS_KEY = "lmnr.association.properties.tags"
+
+
+def test_user_id_metadata_is_the_user(span_exporter: InMemorySpanExporter):
+    # As LangSmith and the LangSmith bridge read it
+    @observe(name="inner")
+    def inner(x: str) -> str:
+        return x
+
+    chain = RunnableLambda(inner, name="step") | RunnableLambda(lambda x: x, name="other")
+    _ = chain.invoke("hi", config={"metadata": {"user_id": "user-7"}})
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 4
+    assert {_attrs(span).get(USER_KEY) for span in spans} == {"user-7"}
+
+
+def test_outer_user_wins_over_user_id(span_exporter: InMemorySpanExporter):
+    @observe(name="outer", user_id="outer-user")
+    def run() -> None:
+        _ = RunnableLambda(lambda x: x, name="step").invoke(
+            "hi", config={"metadata": {"user_id": "user-7"}}
+        )
+
+    run()
+
+    spans = span_exporter.get_finished_spans()
+    assert {_attrs(span).get(USER_KEY) for span in spans} == {"outer-user"}
+
+
+def test_run_tags_are_trace_tags(span_exporter: InMemorySpanExporter):
+    chain = RunnableLambda(lambda x: x, name="step") | RunnableLambda(lambda x: x, name="other")
+    _ = chain.invoke("hi", config={"tags": ["t1", "t1", "langsmith:nostream"]})
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 3
+    # Without LangChain's `seq:step:N` and LangSmith's markers, deduplicated
+    for span in spans:
+        assert _attrs(span)[TAGS_KEY] == ("t1",)
+        assert "langchain.tags" not in _attrs(span)
+
+
+def _provider_chat_model(ls_params: dict[str, Any]) -> FakeMessagesListChatModel:
+    class ProviderChatModel(FakeMessagesListChatModel):
+        @override
+        def _get_ls_params(self, stop: list[str] | None = None, **kwargs: Any) -> Any:
+            return ls_params
+
+    return ProviderChatModel(responses=[AIMessage(content="ok")])
+
+
+@pytest.mark.parametrize(
+    ("ls_provider", "system"),
+    [("openai", "openai"), ("amazon_bedrock", "bedrock"), ("google_genai", "gemini")],
+)
+def test_llm_provider_is_langchains_ls_provider(
+    span_exporter: InMemorySpanExporter, ls_provider: str, system: str
+):
+    # The provider names in Laminar's model prices, as the LangSmith bridge
+    # records them; not the model class (`aws.bedrock` would price as `aws`)
+    _ = _provider_chat_model({"ls_provider": ls_provider}).invoke("hi")
+
+    [span] = span_exporter.get_finished_spans()
+    assert _attrs(span)["gen_ai.system"] == system
+    assert _attrs(span)["gen_ai.provider.name"] == system
+
+
+def test_llm_provider_falls_back_to_the_model_class(span_exporter: InMemorySpanExporter):
+    _ = _provider_chat_model({}).invoke("hi")
+
+    [span] = span_exporter.get_finished_spans()
+    assert _attrs(span)["gen_ai.system"] == "langchain"
+
+
+def test_hidden_runs_are_skipped_when_nested(span_exporter: InMemorySpanExporter):
+    # LangSmith hides runs tagged `langsmith:hidden` (LangGraph's `__start__`),
+    # and so does the LangSmith bridge
+    @observe(name="inner")
+    def inner(x: str) -> str:
+        return x
+
+    hidden = RunnableLambda(inner, name="hidden_step").with_config(tags=["langsmith:hidden"])
+    chain = RunnableLambda(lambda x: x, name="step") | hidden
+    _ = chain.invoke("hi")
+
+    spans = span_exporter.get_finished_spans()
+    assert sorted(span.name for span in spans) == [
+        "RunnableSequence.workflow",
+        "execute_task step",
+        "inner",
+    ]
+    assert _parent_id(_span(spans, "inner")) == _span_id(_span(spans, "RunnableSequence.workflow"))
+
+    # A root one is kept, like a root glue run
+    span_exporter.clear()
+    _ = hidden.invoke("hi")
+    assert sorted(span.name for span in span_exporter.get_finished_spans()) == [
+        "hidden_step.workflow",
+        "inner",
+    ]
 
 
 OPENAI_MODEL = "gpt-6-luna"

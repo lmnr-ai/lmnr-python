@@ -21,6 +21,9 @@ from langchain_core.messages import BaseMessage
 from langchain_core.outputs import LLMResult
 from opentelemetry.trace import Span
 
+from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.langsmith_metadata import (
+    finish_reason as normalize_finish_reason,
+)
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.reasoning import (
     set_reasoning_attributes,
 )
@@ -36,19 +39,6 @@ _ROLE_BY_MESSAGE_TYPE = {
     "ai": "assistant",
     "tool": "tool",
     "function": "tool",
-}
-
-_FINISH_REASON_MAP = {
-    "stop": "stop",
-    "length": "length",
-    "tool_calls": "tool_call",
-    "function_call": "tool_call",
-    "content_filter": "content_filter",
-    # Anthropic, surfaced through langchain-anthropic
-    "end_turn": "stop",
-    "stop_sequence": "stop",
-    "tool_use": "tool_call",
-    "max_tokens": "length",
 }
 
 _MODEL_KEYS = ("model", "model_name", "model_id")
@@ -364,11 +354,7 @@ def set_response_attributes(span: Span, response: LLMResult, request_model: str 
         for generation in generations:
             generation_info = _as_mapping(generation.generation_info)
             raw_reason = generation_info.get("finish_reason") or generation_info.get("stop_reason")
-            finish_reason = (
-                _FINISH_REASON_MAP.get(raw_reason, raw_reason)
-                if isinstance(raw_reason, str)
-                else None
-            )
+            finish_reason = normalize_finish_reason(raw_reason)
             if finish_reason and finish_reason not in finish_reasons:
                 finish_reasons.append(finish_reason)
             if not send_prompts:
