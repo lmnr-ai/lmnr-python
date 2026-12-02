@@ -14,7 +14,7 @@ from langchain_core.language_models.fake_chat_models import (
 )
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.retrievers import BaseRetriever
-from langchain_core.runnables import RunnableLambda
+from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tools import Tool, tool
 from langchain_openai import ChatOpenAI
 from langgraph.graph import START, StateGraph
@@ -859,6 +859,99 @@ def test_thread_id_is_conversation_id(span_exporter: InMemorySpanExporter):
     assert _attrs(workflow_span)["gen_ai.conversation.id"] == "thread-1"
 
 
+SESSION_KEY = "lmnr.association.properties.session_id"
+
+
+def test_thread_id_is_the_session(span_exporter: InMemorySpanExporter):
+    # A LangGraph thread is a conversation: each invocation is a trace, and
+    # LangSmith groups them into a thread, as the LangSmith bridge does
+    graph = _build_graph()
+    for _ in range(2):
+        _ = graph.invoke(  # pyright: ignore[reportUnknownMemberType]
+            {"messages": [HumanMessage(content="hi")]},
+            config={"configurable": {"thread_id": "thread-1"}},
+        )
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 6
+    assert len({cast(Any, span.context).trace_id for span in spans}) == 2
+    assert {_attrs(span).get(SESSION_KEY) for span in spans} == {"thread-1"}
+
+
+@pytest.mark.parametrize("key", ["session_id", "thread_id", "conversation_id"])
+def test_langsmith_thread_metadata_is_the_session(span_exporter: InMemorySpanExporter, key: str):
+    @observe(name="inner")
+    def inner(x: str) -> str:
+        return x
+
+    chain = RunnableLambda(inner, name="step") | RunnableLambda(lambda x: x, name="other")
+    _ = chain.invoke("hi", config={"metadata": {key: "thread-1"}})
+
+    spans = span_exporter.get_finished_spans()
+    assert sorted(span.name for span in spans) == [
+        "RunnableSequence.workflow",
+        "execute_task other",
+        "execute_task step",
+        "inner",
+    ]
+    # Spans under the run join the session too, not only LangChain's
+    assert {_attrs(span).get(SESSION_KEY) for span in spans} == {"thread-1"}
+
+
+def test_langsmith_thread_keys_are_read_in_order(span_exporter: InMemorySpanExporter):
+    chain = RunnableLambda(lambda x: x, name="step")
+    _ = chain.invoke(
+        "hi",
+        config={"metadata": {"conversation_id": "c", "thread_id": "t", "session_id": "s"}},
+    )
+
+    assert _attrs(span_exporter.get_finished_spans()[0])[SESSION_KEY] == "s"
+
+
+def test_nested_glue_run_thread_is_the_session(span_exporter: InMemorySpanExporter):
+    # A skipped glue run that brings its own thread still puts it on the
+    # context code in its body runs under (Bugbot, PR #466)
+    @observe(name="inner")
+    def inner(x: str) -> str:
+        return x
+
+    def outer(x: str, config: RunnableConfig) -> str:
+        glue = RunnableLambda[str, str](lambda y: inner(y))
+        return glue.invoke(x, config={**config, "metadata": {"thread_id": "thread-1"}})
+
+    _ = RunnableLambda(outer, name="outer").invoke("hi")
+
+    spans = span_exporter.get_finished_spans()
+    assert sorted(span.name for span in spans) == ["inner", "outer.workflow"]
+    assert _attrs(_span(spans, "inner"))[SESSION_KEY] == "thread-1"
+    assert SESSION_KEY not in _attrs(_span(spans, "outer.workflow"))
+
+
+def test_outer_session_wins_over_thread_id(span_exporter: InMemorySpanExporter):
+    graph = _build_graph()
+
+    @observe(name="outer", session_id="outer-session")
+    def run() -> None:
+        _ = graph.invoke(  # pyright: ignore[reportUnknownMemberType]
+            {"messages": [HumanMessage(content="hi")]},
+            config={"configurable": {"thread_id": "thread-1"}},
+        )
+
+    run()
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 4
+    assert {_attrs(span).get(SESSION_KEY) for span in spans} == {"outer-session"}
+    # The thread id is still recorded on the graph's own span
+    assert _attrs(_span(spans, "LangGraph.workflow"))["gen_ai.conversation.id"] == "thread-1"
+
+
+def test_no_thread_no_session(span_exporter: InMemorySpanExporter):
+    _ = _build_graph().invoke({"messages": [HumanMessage(content="hi")]})  # pyright: ignore[reportUnknownMemberType]
+
+    assert all(SESSION_KEY not in _attrs(span) for span in span_exporter.get_finished_spans())
+
+
 OPENAI_MODEL = "gpt-6-luna"
 
 
@@ -988,6 +1081,22 @@ def test_openai_handed_off_span_nests_under_chain(
     assert _parent_id(_span(spans, "openai.chat")) == _span_id(
         _span(spans, "RunnableSequence.workflow")
     )
+
+
+@pytest.mark.vcr("test_openai_handed_off_span_nests_under_chain.yaml")
+def test_openai_handed_off_span_joins_the_thread(
+    span_exporter: InMemorySpanExporter, sent: list[httpx.Request]
+):
+    chain = RunnableLambda(lambda x: x) | _chat_openai()
+    _ = chain.invoke(
+        "What is the capital of France?", config={"metadata": {"thread_id": "thread-1"}}
+    )
+
+    spans = span_exporter.get_finished_spans()
+    assert {span.name: _attrs(span).get(SESSION_KEY) for span in spans} == {
+        "RunnableSequence.workflow": "thread-1",
+        "openai.chat": "thread-1",
+    }
 
 
 def test_openai_handed_off_error_clears_run(span_exporter: InMemorySpanExporter):
