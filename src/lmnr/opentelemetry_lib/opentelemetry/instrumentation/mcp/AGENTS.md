@@ -1,6 +1,6 @@
 # mcp instrumentation
 
-Instruments the MCP Python SDK (`mcp`), 1.x and 2.x, plus FastMCP 2.x, which runs on mcp 1.x's `ClientSession` and low-level `Server`. Ported from OpenLLMetry's `opentelemetry-instrumentation-mcp`, which we no longer depend on. There is no `lmnr[mcp]` extra (all extras were removed in 0.9.0).
+Instruments the MCP Python SDK (`mcp`), 1.x and 2.x, plus FastMCP 2.x, which runs on mcp 1.x's `ClientSession` and low-level `Server`.
 
 ## Layout and version selection
 

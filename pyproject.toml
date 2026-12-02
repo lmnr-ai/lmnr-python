@@ -1,7 +1,5 @@
 # Laminar Python
 
-# `lmnr` has no extras: every auto-instrumentation ships in the base package.
-
 [project]
 name = "lmnr"
 version = "0.9.4"

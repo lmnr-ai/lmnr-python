@@ -21,8 +21,6 @@ uv add lmnr
 pip install lmnr
 ```
 
-`lmnr` has no extras: every auto-instrumentation ships in the base package, so don't install `lmnr[all]` or other `lmnr[...]` variants.
-
 Initialize Laminar in your code:
 
 ```python
@@ -127,8 +125,6 @@ Laminar.initialize(
 ```
 
 If you want to fully disable any kind of autoinstrumentation, pass an empty set as `instruments=set()` to `.initialize()`. 
-
-The instrumentations are built into `lmnr` (several started as ports of Traceloop's [OpenLLMetry](https://github.com/traceloop/openllmetry)), so there is nothing else to install.
 
 ## Evaluations
 
