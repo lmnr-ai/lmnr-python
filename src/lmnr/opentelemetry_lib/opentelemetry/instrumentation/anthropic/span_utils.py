@@ -18,6 +18,7 @@ from opentelemetry.trace.span import Span
 from typing_extensions import TypeVar
 
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.anthropic.event_models import (
+    TOOL_USE_BLOCK_TYPES,
     AnthropicContentBlock,
     AnthropicResponseMessage,
     StreamEvent,
@@ -260,7 +261,7 @@ def set_streaming_response_attributes(
                     "thinking": event.get("text", ""),
                 }
             )
-        elif event_type == "tool_use":
+        elif event_type in TOOL_USE_BLOCK_TYPES:
             tool_input = event.get("input", "")
             # input may be a stringified JSON from streaming, try to parse
             if isinstance(tool_input, str):  # pyright: ignore[reportUnnecessaryIsInstance]
@@ -268,14 +269,15 @@ def set_streaming_response_attributes(
                     tool_input = json.loads(tool_input)
                 except (json.JSONDecodeError, TypeError):
                     pass
-            content.append(
-                {
-                    "type": "tool_use",
-                    "id": event.get("id", ""),
-                    "name": event.get("name", ""),
-                    "input": tool_input,
-                }
-            )
+            block: AnthropicContentBlock = {
+                "type": event_type,
+                "id": event.get("id", ""),
+                "name": event.get("name", ""),
+                "input": tool_input,
+            }
+            if "server_name" in event:
+                block["server_name"] = event["server_name"]
+            content.append(block)
         else:
             # text block
             text = event.get("text", "")
