@@ -1,0 +1,1079 @@
+{
+  "logger_log": [
+    {
+      "id": "55a071fed14ccd3a",
+      "metrics": {
+        "start": 1796212899.345,
+        "end": 1796212899.353
+      },
+      "context": {
+        "caller_functionname": "<anonymous>",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 209,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "root",
+        "type": "task",
+        "exec_counter": 0
+      },
+      "input": {
+        "q": "x"
+      },
+      "output": "y",
+      "metadata": {
+        "user_id": "u-2"
+      },
+      "tags": ["direct"],
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "created": "2026-12-02T12:01:39.352Z",
+      "span_id": "68cb37889d4ab7ab",
+      "root_span_id": "576d35ae79a98b5339bfe65a7eeae41a"
+    }
+  ],
+  "traced": [
+    {
+      "id": "13ae24eb1b5886fe",
+      "metrics": {
+        "start": 1796212899.385,
+        "end": 1796212899.386
+      },
+      "context": {
+        "caller_functionname": "<anonymous>",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 218,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "agent",
+        "type": "task",
+        "exec_counter": 1
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "metadata": {
+        "session_id": "s-1",
+        "user_id": "u-1",
+        "env": "test"
+      },
+      "tags": ["t1"],
+      "input": {
+        "q": "hello"
+      },
+      "output": "hi",
+      "created": "2026-12-02T12:01:39.385Z",
+      "span_id": "08e098dd1c19934b",
+      "root_span_id": "c57d8223b3cf264321310b2cf30ff0d2"
+    },
+    {
+      "id": "1e4e19797270a942",
+      "metrics": {
+        "start": 1796212899.385,
+        "end": 1796212899.386
+      },
+      "context": {
+        "caller_functionname": "name",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 225,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "search",
+        "type": "tool",
+        "exec_counter": 2
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": {
+        "query": "hello"
+      },
+      "output": ["a", "b"],
+      "created": "2026-12-02T12:01:39.385Z",
+      "span_id": "54e3f5119f641033",
+      "root_span_id": "c57d8223b3cf264321310b2cf30ff0d2",
+      "span_parents": ["08e098dd1c19934b"]
+    },
+    {
+      "id": "8124697761b6c5c1",
+      "metrics": {
+        "start": 1796212899.386,
+        "prompt_tokens": 3,
+        "completion_tokens": 2,
+        "tokens": 5,
+        "end": 1796212899.386
+      },
+      "context": {
+        "caller_functionname": "name",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 231,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "llm-call",
+        "type": "llm",
+        "exec_counter": 3
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": [
+        {
+          "role": "system",
+          "content": "be brief"
+        },
+        {
+          "role": "user",
+          "content": "hello"
+        }
+      ],
+      "output": [
+        {
+          "role": "assistant",
+          "content": "hi"
+        }
+      ],
+      "metadata": {
+        "model": "gpt-4o",
+        "provider": "openai"
+      },
+      "created": "2026-12-02T12:01:39.386Z",
+      "span_id": "3683572eb51f44a7",
+      "root_span_id": "c57d8223b3cf264321310b2cf30ff0d2",
+      "span_parents": ["08e098dd1c19934b"]
+    }
+  ],
+  "traced_error": [
+    {
+      "id": "a79ab07c548b65d5",
+      "metrics": {
+        "start": 1796212899.388,
+        "end": 1796212899.389
+      },
+      "context": {
+        "caller_functionname": "<anonymous>",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 252,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "boom",
+        "type": "task",
+        "exec_counter": 4
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": {
+        "x": 1
+      },
+      "error": "bad input\n\nError: bad input\n    at name (/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts:255:15)\n    at <anonymous> (/repos/lmnr-ts/node_modules/.pnpm/braintrust@4.0.0_@aws-sdk+credential-provider-web-identity@3.972.87_zod@4.6.7/node_modules/braintrust/dist/node/logger/core.js:3250:86)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:65:14)\n    at BraintrustContextManager.runInContext (/repos/lmnr-ts/node_modules/.pnpm/braintrust@4.0.0_@aws-sdk+credential-provider-web-identity@3.972.87_zod@4.6.7/node_modules/braintrust/dist/node/logger/core.js:84:28)\n    at withCurrent (/repos/lmnr-ts/node_modules/.pnpm/braintrust@4.0.0_@aws-sdk+credential-provider-web-identity@3.972.87_zod@4.6.7/node_modules/braintrust/dist/node/logger/core.js:3250:61)\n    at <anonymous> (/repos/lmnr-ts/node_modules/.pnpm/braintrust@4.0.0_@aws-sdk+credential-provider-web-identity@3.972.87_zod@4.6.7/node_modules/braintrust/dist/node/logger/core.js:3014:34)\n    at runCatchFinally (/repos/lmnr-ts/node_modules/.pnpm/braintrust@4.0.0_@aws-sdk+credential-provider-web-identity@3.972.87_zod@4.6.7/node_modules/braintrust/dist/node/util.js:20:15)\n    at traced (/repos/lmnr-ts/node_modules/.pnpm/braintrust@4.0.0_@aws-sdk+credential-provider-web-identity@3.972.87_zod@4.6.7/node_modules/braintrust/dist/node/logger/core.js:3013:9)\n    at <anonymous> (/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts:252:11)\n    at scenario (/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts:200:13)",
+      "created": "2026-12-02T12:01:39.388Z",
+      "span_id": "53579abc77e4714a",
+      "root_span_id": "44f3b9651d1cd8756b1e9a4b194f6a78"
+    }
+  ],
+  "wrap_openai_tools": [
+    {
+      "id": "34b5b36352f2d79b",
+      "metrics": {
+        "start": 1796212899.393,
+        "end": 1796212899.402
+      },
+      "context": {
+        "caller_functionname": "<anonymous>",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 265,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "tool_loop",
+        "type": "task",
+        "exec_counter": 5
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "created": "2026-12-02T12:01:39.393Z",
+      "span_id": "e2b00c5c12178ebb",
+      "root_span_id": "652e3c8d78cf35320509fd8f01c258bc"
+    },
+    {
+      "id": "720d11ffa4a066c6",
+      "metrics": {
+        "start": 1796212899.396,
+        "prompt_tokens": 20,
+        "completion_tokens": 5,
+        "tokens": 25,
+        "prompt_cached_tokens": 4,
+        "completion_reasoning_tokens": 2,
+        "time_to_first_token": 0.004000186920166016,
+        "end": 1796212899.4
+      },
+      "context": {
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "openai"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "Chat Completion",
+        "type": "llm",
+        "exec_counter": 6
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": [
+        {
+          "role": "user",
+          "content": "Weather in Paris?"
+        }
+      ],
+      "metadata": {
+        "model": "gpt-4o-mini",
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Weather in a city",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": ["city"]
+              }
+            }
+          }
+        ],
+        "temperature": 0.2,
+        "provider": "openai"
+      },
+      "output": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                  "name": "get_weather",
+                  "arguments": "{\"city\": \"Paris\"}"
+                }
+              }
+            ]
+          },
+          "finish_reason": "tool_calls"
+        }
+      ],
+      "created": "2026-12-02T12:01:39.396Z",
+      "span_id": "ac1194b8d9d8e3a4",
+      "root_span_id": "652e3c8d78cf35320509fd8f01c258bc",
+      "span_parents": ["e2b00c5c12178ebb"]
+    },
+    {
+      "id": "153cb84a34574bb5",
+      "metrics": {
+        "start": 1796212899.401,
+        "prompt_tokens": 20,
+        "completion_tokens": 5,
+        "tokens": 25,
+        "prompt_cached_tokens": 4,
+        "completion_reasoning_tokens": 2,
+        "time_to_first_token": 0.0009999275207519531,
+        "end": 1796212899.402
+      },
+      "context": {
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "openai"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "Chat Completion",
+        "type": "llm",
+        "exec_counter": 7
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": [
+        {
+          "role": "user",
+          "content": "Weather in Paris?"
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "type": "function",
+              "function": {
+                "name": "get_weather",
+                "arguments": "{\"city\": \"Paris\"}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call_1",
+          "content": "sunny"
+        }
+      ],
+      "metadata": {
+        "model": "gpt-4o-mini",
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Weather in a city",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": ["city"]
+              }
+            }
+          }
+        ],
+        "provider": "openai"
+      },
+      "output": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "It is sunny in Paris."
+          },
+          "finish_reason": "stop"
+        }
+      ],
+      "created": "2026-12-02T12:01:39.401Z",
+      "span_id": "23d1e235c6ec1093",
+      "root_span_id": "652e3c8d78cf35320509fd8f01c258bc",
+      "span_parents": ["e2b00c5c12178ebb"]
+    }
+  ],
+  "wrap_openai_stream": [
+    {
+      "id": "b94dc229fb9e8361",
+      "metrics": {
+        "start": 1796212899.404,
+        "prompt_tokens": 7,
+        "completion_tokens": 2,
+        "tokens": 9,
+        "time_to_first_token": 0.0019998550415039062,
+        "end": 1796212899.409
+      },
+      "context": {
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "openai"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "Chat Completion",
+        "type": "llm",
+        "exec_counter": 8
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": [
+        {
+          "role": "user",
+          "content": "Say hello"
+        }
+      ],
+      "metadata": {
+        "model": "gpt-4o-mini",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "provider": "openai"
+      },
+      "output": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "Hello"
+          },
+          "logprobs": null,
+          "finish_reason": "stop"
+        }
+      ],
+      "created": "2026-12-02T12:01:39.404Z",
+      "span_id": "ac2447fc61828579",
+      "root_span_id": "5c62258e70b2e65c51ca4fa6cd103c35"
+    }
+  ],
+  "wrap_openai_responses": [
+    {
+      "id": "10bf09a5f2b276f3",
+      "metrics": {
+        "start": 1796212899.411,
+        "prompt_tokens": 10,
+        "completion_tokens": 3,
+        "tokens": 13,
+        "prompt_cached_tokens": 0,
+        "completion_reasoning_tokens": 0,
+        "time_to_first_token": 0.0009999275207519531,
+        "end": 1796212899.413
+      },
+      "context": {
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "openai"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "openai.responses.create",
+        "type": "llm",
+        "exec_counter": 9
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": "Hi",
+      "metadata": {
+        "model": "gpt-4.1-mini",
+        "instructions": "Be nice",
+        "provider": "openai",
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 1,
+        "status": "completed",
+        "parallel_tool_calls": true,
+        "tool_choice": "auto",
+        "tools": [],
+        "output_text": "Hi!"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_1",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Hi!",
+              "annotations": []
+            }
+          ]
+        }
+      ],
+      "created": "2026-12-02T12:01:39.411Z",
+      "span_id": "fa4f3cb4a7eaae6f",
+      "root_span_id": "dfca902ee120a7b1e3a208d0acc2386f"
+    }
+  ],
+  "wrap_openai_responses_tools": [
+    {
+      "id": "0f9b47d128c55f82",
+      "metrics": {
+        "start": 1796212899.414,
+        "end": 1796212899.418
+      },
+      "context": {
+        "caller_functionname": "<anonymous>",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 331,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "responses_tool_loop",
+        "type": "task",
+        "exec_counter": 10
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "created": "2026-12-02T12:01:39.414Z",
+      "span_id": "67991eb0716af7d1",
+      "root_span_id": "0657d0f7d00c6709fba97d0072210112"
+    },
+    {
+      "id": "1b2ecf76fbea0e70",
+      "metrics": {
+        "start": 1796212899.415,
+        "prompt_tokens": 10,
+        "completion_tokens": 3,
+        "tokens": 13,
+        "prompt_cached_tokens": 0,
+        "completion_reasoning_tokens": 0,
+        "time_to_first_token": 0.0009999275207519531,
+        "end": 1796212899.416
+      },
+      "context": {
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "openai"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "openai.responses.create",
+        "type": "llm",
+        "exec_counter": 11
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": [
+        {
+          "role": "user",
+          "content": "Weather in Paris?"
+        }
+      ],
+      "metadata": {
+        "model": "gpt-4.1-mini",
+        "tools": [
+          {
+            "type": "function",
+            "name": "get_weather",
+            "description": "Weather in a city",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": ["city"]
+            },
+            "strict": false
+          }
+        ],
+        "provider": "openai",
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 1,
+        "status": "completed",
+        "parallel_tool_calls": true,
+        "tool_choice": "auto",
+        "output_text": ""
+      },
+      "output": [
+        {
+          "type": "function_call",
+          "id": "fc_1",
+          "call_id": "call_1",
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}",
+          "status": "completed"
+        }
+      ],
+      "created": "2026-12-02T12:01:39.415Z",
+      "span_id": "76b88f8442cb39ac",
+      "root_span_id": "0657d0f7d00c6709fba97d0072210112",
+      "span_parents": ["67991eb0716af7d1"]
+    },
+    {
+      "id": "f35d91d35701ea99",
+      "metrics": {
+        "start": 1796212899.416,
+        "end": 1796212899.416
+      },
+      "context": {
+        "caller_functionname": "name",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 340,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "get_weather",
+        "type": "tool",
+        "exec_counter": 12
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": {
+        "city": "Paris"
+      },
+      "output": "sunny",
+      "created": "2026-12-02T12:01:39.416Z",
+      "span_id": "9369867e5397ffc4",
+      "root_span_id": "0657d0f7d00c6709fba97d0072210112",
+      "span_parents": ["67991eb0716af7d1"]
+    },
+    {
+      "id": "e28d7c5903a6c4f2",
+      "metrics": {
+        "start": 1796212899.416,
+        "prompt_tokens": 10,
+        "completion_tokens": 3,
+        "tokens": 13,
+        "prompt_cached_tokens": 0,
+        "completion_reasoning_tokens": 0,
+        "time_to_first_token": 0.002000093460083008,
+        "end": 1796212899.418
+      },
+      "context": {
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "openai"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "openai.responses.create",
+        "type": "llm",
+        "exec_counter": 13
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": [
+        {
+          "role": "user",
+          "content": "Weather in Paris?"
+        },
+        {
+          "type": "function_call",
+          "id": "fc_1",
+          "call_id": "call_1",
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}",
+          "status": "completed"
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "call_1",
+          "output": "sunny"
+        }
+      ],
+      "metadata": {
+        "model": "gpt-4.1-mini",
+        "tools": [
+          {
+            "type": "function",
+            "name": "get_weather",
+            "description": "Weather in a city",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": ["city"]
+            },
+            "strict": false
+          }
+        ],
+        "provider": "openai",
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 1,
+        "status": "completed",
+        "parallel_tool_calls": true,
+        "tool_choice": "auto",
+        "output_text": "It is sunny in Paris."
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_1",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "It is sunny in Paris.",
+              "annotations": []
+            }
+          ]
+        }
+      ],
+      "created": "2026-12-02T12:01:39.416Z",
+      "span_id": "fcef9422806c5ce3",
+      "root_span_id": "0657d0f7d00c6709fba97d0072210112",
+      "span_parents": ["67991eb0716af7d1"]
+    }
+  ],
+  "wrap_anthropic_tools": [
+    {
+      "id": "bb4978a918c553e8",
+      "metrics": {
+        "start": 1796212899.422,
+        "prompt_tokens": 37,
+        "completion_tokens": 10,
+        "prompt_cached_tokens": 5,
+        "prompt_cache_creation_tokens": 2,
+        "time_to_first_token": 0.003000020980834961,
+        "tokens": 47,
+        "end": 1796212899.425
+      },
+      "context": {
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "anthropic"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "anthropic.messages.create",
+        "type": "llm",
+        "exec_counter": 14
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": [
+        {
+          "role": "system",
+          "content": "Be brief"
+        },
+        {
+          "role": "user",
+          "content": "Weather in Paris?"
+        }
+      ],
+      "metadata": {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 100,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "provider": "anthropic",
+        "stop_reason": "tool_use"
+      },
+      "output": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Let me check."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "get_weather",
+            "input": {
+              "city": "Paris"
+            }
+          }
+        ]
+      },
+      "created": "2026-12-02T12:01:39.422Z",
+      "span_id": "44f9b3e4a094dab2",
+      "root_span_id": "5ee5cd8a9404f052ac9c0780428f9093"
+    },
+    {
+      "id": "152f67c8e87714d1",
+      "metrics": {
+        "start": 1796212899.426,
+        "prompt_tokens": 37,
+        "completion_tokens": 10,
+        "prompt_cached_tokens": 5,
+        "prompt_cache_creation_tokens": 2,
+        "time_to_first_token": 0,
+        "tokens": 47,
+        "end": 1796212899.426
+      },
+      "context": {
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "anthropic"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "anthropic.messages.create",
+        "type": "llm",
+        "exec_counter": 15
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "input": [
+        {
+          "role": "user",
+          "content": "Weather in Paris?"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "Let me check."
+            },
+            {
+              "type": "tool_use",
+              "id": "toolu_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Paris"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "toolu_1",
+              "content": "sunny"
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 100,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "provider": "anthropic",
+        "stop_reason": "end_turn"
+      },
+      "output": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Sunny."
+          }
+        ]
+      },
+      "created": "2026-12-02T12:01:39.426Z",
+      "span_id": "ecd334340658bd62",
+      "root_span_id": "07fa815ca5c27e506ae4f1225238235b"
+    }
+  ],
+  "split_flush": [
+    {
+      "id": "8093b70b356f56e5",
+      "span_id": "21cd5da2fb1510e8",
+      "root_span_id": "38edd28a63a3354ea04d5ef1341289a9",
+      "metrics": {
+        "start": 1796212899.428
+      },
+      "context": {
+        "caller_functionname": "<anonymous>",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 392,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "long",
+        "type": "task",
+        "exec_counter": 16
+      },
+      "created": "2026-12-02T12:01:39.428Z",
+      "input": "question",
+      "_is_merge": false,
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g"
+    },
+    {
+      "id": "8093b70b356f56e5",
+      "output": "answer",
+      "metadata": {
+        "step": 2
+      },
+      "_is_merge": true,
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "metrics": {
+        "end": 1796212899.429
+      },
+      "span_id": "21cd5da2fb1510e8",
+      "root_span_id": "38edd28a63a3354ea04d5ef1341289a9"
+    }
+  ],
+  "feedback": [
+    {
+      "id": "cb12f5ae9f39f3a2",
+      "metrics": {
+        "start": 1796212899.431,
+        "end": 1796212899.431
+      },
+      "context": {
+        "caller_functionname": "<anonymous>",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 402,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "answer",
+        "type": "task",
+        "exec_counter": 17
+      },
+      "input": "q",
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "output": "a",
+      "scores": {
+        "correct": 1
+      },
+      "_audit_source": "external",
+      "_audit_metadata": {
+        "by": "me"
+      },
+      "created": "2026-12-02T12:01:39.431Z",
+      "span_id": "775d48223d68932a",
+      "root_span_id": "f5eacde11de495d55876ad1b6f5350a5"
+    },
+    {
+      "id": "49c0ccff-a85e-4cb6-ab04-358888e0dab2",
+      "created": "2026-12-02T12:01:39.431Z",
+      "origin": {
+        "id": "cb12f5ae9f39f3a2"
+      },
+      "comment": {
+        "text": "good"
+      },
+      "project_id": "11111111-1111-1111-1111-111111111111",
+      "log_id": "g",
+      "_audit_source": "external",
+      "_audit_metadata": {
+        "by": "me"
+      }
+    }
+  ],
+  "experiment": [
+    {
+      "id": "bb0e9ff710b3bba7",
+      "metrics": {
+        "start": 1796212899.433,
+        "end": 1796212899.433
+      },
+      "context": {
+        "caller_functionname": "<anonymous>",
+        "caller_filename": "/repos/lmnr-ts/packages/lmnr/test/braintrust-bridge/fixtures/record.ts",
+        "caller_lineno": 420,
+        "span_origin": {
+          "name": "braintrust.sdk.javascript",
+          "version": "4.0.0",
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          }
+        }
+      },
+      "span_attributes": {
+        "name": "eval-task",
+        "type": "eval",
+        "exec_counter": 18
+      },
+      "experiment_id": "22222222-2222-2222-2222-222222222222",
+      "input": {
+        "q": 1
+      },
+      "output": 2,
+      "scores": {
+        "exact": 1
+      },
+      "created": "2026-12-02T12:01:39.433Z",
+      "span_id": "f7ca82f5ac3c8699",
+      "root_span_id": "5267c948e5b5185d9cb9408e9a1974d0"
+    }
+  ]
+}
