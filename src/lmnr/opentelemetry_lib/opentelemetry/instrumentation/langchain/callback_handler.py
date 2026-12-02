@@ -17,7 +17,13 @@ from langchain_core.messages import BaseMessage
 from langchain_core.outputs import LLMResult
 from langchain_core.runnables import RunnableLambda
 from opentelemetry import context as context_api
-from opentelemetry.context import _RUNTIME_CONTEXT, _SUPPRESS_INSTRUMENTATION_KEY, Context
+from opentelemetry.context import (
+    _RUNTIME_CONTEXT,
+    _SUPPRESS_INSTRUMENTATION_KEY,
+    Context,
+    get_value,
+    set_value,
+)
 from opentelemetry.trace import (
     Span,
     Status,
@@ -56,6 +62,7 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.wrapper_helpers
 )
 from lmnr.opentelemetry_lib.tracing.attributes import SPAN_INPUT, SPAN_OUTPUT
 from lmnr.opentelemetry_lib.tracing.context import (
+    CONTEXT_SESSION_ID_KEY,
     attach_context,
     detach_context,
     get_current_context,
@@ -82,6 +89,8 @@ _PROVIDER_INSTRUMENTORS: dict[str, tuple[str, str]] = {
 # Default run names of LangChain's composition glue: a `|` pipeline and an
 # anonymous function in it. Nested, they add a trace level and no information.
 _GLUE_RUN_NAMES = frozenset({"RunnableSequence", "RunnableLambda"})
+# LangSmith's thread keys, in the order it reads them
+_SESSION_METADATA_KEYS = ("session_id", "thread_id", "conversation_id")
 
 
 @cache
@@ -240,6 +249,22 @@ def _thread_id(metadata: Mapping[str, Any] | None, kwargs: Mapping[str, Any]) ->
     return str(thread_id) if thread_id is not None else None
 
 
+def _session_id(metadata: Mapping[str, Any] | None) -> str | None:
+    """The run's thread, which becomes the Laminar session.
+
+    LangSmith groups traces into a thread (a conversation) by the first of
+    these metadata keys it finds; LangGraph's `thread_id` reaches the metadata
+    from `config.configurable`. Same keys and order as the LangSmith bridge.
+    """
+    for key in _SESSION_METADATA_KEYS:
+        value = (metadata or {}).get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)) or (isinstance(value, str) and value):
+            return str(value)
+    return None
+
+
 class LaminarCallbackHandler(BaseCallbackHandler):
     """Records LangChain runs as Laminar spans.
 
@@ -302,6 +327,14 @@ class LaminarCallbackHandler(BaseCallbackHandler):
             parent_context = self._handed_off[parent_run_id]
         else:
             parent_context = get_current_context()
+        # A session the run inherits (`observe(session_id=...)`, an outer run's
+        # thread) wins over the run's own, as it does in the LangSmith bridge.
+        # Set in the context, so child runs and provider SDK spans under this
+        # run join the session too.
+        if not get_value(CONTEXT_SESSION_ID_KEY, parent_context) and (
+            session_id := _session_id(metadata)
+        ):
+            parent_context = set_value(CONTEXT_SESSION_ID_KEY, session_id, parent_context)
         if skip:
             # No span, but the run still attaches its parent's context: code
             # in its body may run in a task the parent's context never reached
