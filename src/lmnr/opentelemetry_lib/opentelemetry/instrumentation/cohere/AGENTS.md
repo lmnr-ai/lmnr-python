@@ -1,6 +1,6 @@
 # cohere instrumentation
 
-Instruments the `cohere` SDK (v1 `Client` / `AsyncClient`, v2 `ClientV2` / `AsyncClientV2` and `co.v2`). Ported from OpenLLMetry's `opentelemetry-instrumentation-cohere`, which we no longer depend on (the `lmnr[cohere]` extra is kept as an empty no-op so old install commands still resolve). Dropped from the port: the `Config` singleton, the event emitter / `use_legacy_attributes` path, and `exception_logger`.
+Instruments the `cohere` SDK (v1 `Client` / `AsyncClient`, v2 `ClientV2` / `AsyncClientV2` and `co.v2`). Ported from OpenLLMetry's `opentelemetry-instrumentation-cohere`, which we no longer depend on. There is no `lmnr[cohere]` extra (all extras were removed in 0.9.0). Dropped from the port: the `Config` singleton, the event emitter / `use_legacy_attributes` path, and `exception_logger`.
 
 ## What is wrapped
 

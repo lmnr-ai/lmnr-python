@@ -1,8 +1,6 @@
 # Laminar Python
 
-# If you are looking for information about possible extras installations,
-# i.e. what you can pass into `pip install 'lmnr[extra1,extra2]'`, please see the
-# `[project.optional-dependencies]` section below.
+# `lmnr` has no extras: every auto-instrumentation ships in the base package.
 
 [project]
 name = "lmnr"
