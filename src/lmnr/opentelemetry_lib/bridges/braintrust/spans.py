@@ -196,6 +196,11 @@ class BraintrustSpanRecorder:
         self._bridge_version: str | None = bridge_version
         self._scope: InstrumentationScope = InstrumentationScope("braintrust", bridge_version)
         self._lock: threading.Lock = threading.Lock()
+        # Held while a row is merged and emitted, and while open spans are
+        # ended, so a shutdown overlapping a flush can't emit a span twice
+        # (incomplete, then complete). `_lock` alone guards the maps, which
+        # `link_context` reads in the app's threads.
+        self._rows_lock: threading.Lock = threading.Lock()
         self._open: OrderedDict[str, _OpenSpan] = OrderedDict()
         self._finished: OrderedDict[str, _Node] = OrderedDict()
         self._contexts: OrderedDict[str, Context] = OrderedDict()
@@ -221,7 +226,8 @@ class BraintrustSpanRecorder:
         before its children's)."""
         for row in rows:
             try:
-                self._on_row(row)
+                with self._rows_lock:
+                    self._on_row(row)
             except Exception:
                 logger.debug("Braintrust bridge failed to read a row", exc_info=True)
 
@@ -343,6 +349,10 @@ class BraintrustSpanRecorder:
         `braintrust.span.incomplete`. For shutdown and process exit, after
         which its end can't arrive. Latest first, so children end before
         their parents. Returns how many spans were emitted."""
+        with self._rows_lock:
+            return self._end_open_spans()
+
+    def _end_open_spans(self) -> int:
         with self._lock:
             spans = list(reversed(self._open.items()))
             self._open.clear()

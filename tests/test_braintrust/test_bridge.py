@@ -4,6 +4,7 @@ Braintrust API (`conftest.FakeBraintrust`)."""
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from typing import Any, cast
 
@@ -13,6 +14,8 @@ from braintrust.logger import _HTTPBackgroundLogger
 from braintrust.span_types import SpanTypeAttribute
 
 from lmnr.opentelemetry_lib.bridges.braintrust import BraintrustBridge
+from lmnr.opentelemetry_lib.bridges.braintrust import spans as spans_module
+from lmnr.opentelemetry_lib.bridges.braintrust.spans import BraintrustSpanRecorder
 from lmnr.opentelemetry_lib.tracing.attributes import (
     ASSOCIATION_PROPERTIES,
     SPAN_BRIDGE_NAME,
@@ -340,6 +343,56 @@ def test_open_spans_are_recorded_as_incomplete_at_shutdown(
     assert unfinished["braintrust.span.incomplete"] is True
     assert json.loads(unfinished["lmnr.span.input"]) == "q"
     span.end()
+
+
+def test_shutdown_flushes_braintrusts_queued_rows(
+    laminar: Laminar, bt_logger: Any, fake_braintrust: FakeBraintrust
+) -> None:
+    bridge = BraintrustBridge()
+    assert bridge.install(laminar.context)
+    try:
+        bt_logger.start_span(name="queued", input="q").end()
+        # Still in Braintrust's queue (`BRAINTRUST_FLUSH_DELAY_MS` is raised).
+        assert laminar.spans() == []
+    finally:
+        bridge.uninstall()
+    assert "braintrust.span.incomplete" not in attrs(laminar.span("queued"))
+    assert [r["span_attributes"]["name"] for r in fake_braintrust.rows()] == ["queued"]
+
+
+def test_shutdown_during_a_flush_records_a_span_once(
+    laminar: Laminar, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorder = BraintrustSpanRecorder(laminar.processor, laminar.provider, bridge_version=None)
+    row = {
+        "span_id": "a" * 16,
+        "root_span_id": "b" * 32,
+        "log_id": "g",
+        "project_id": "p",
+        "span_attributes": {"name": "flushed", "type": "task"},
+        "metrics": {"start": 1.0, "end": 2.0},
+    }
+    # Hold the flush thread inside the merge of the span's only row.
+    merging, release = threading.Event(), threading.Event()
+    merge_row = spans_module.merge_row
+
+    def slow_merge(into: dict[str, Any], partial: Any) -> None:
+        merging.set()
+        _ = release.wait(5)
+        merge_row(into, partial)
+
+    monkeypatch.setattr(spans_module, "merge_row", slow_merge)
+    flush = threading.Thread(target=recorder.on_rows, args=([row],))
+    flush.start()
+    assert merging.wait(5)
+    shutdown = threading.Thread(target=recorder.end_open_spans)
+    shutdown.start()
+    shutdown.join(0.2)
+    release.set()
+    flush.join(5)
+    shutdown.join(5)
+    (span,) = laminar.spans()
+    assert "braintrust.span.incomplete" not in attrs(span)
 
 
 def test_uninstall_restores_braintrust(laminar: Laminar, bt_logger: Any) -> None:
