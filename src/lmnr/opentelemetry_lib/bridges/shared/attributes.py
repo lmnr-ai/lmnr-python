@@ -1,5 +1,7 @@
-"""GenAI attributes the bridges write: names with no OTel semconv constant,
-LangChain provider aliases and the request parameter mapping."""
+"""GenAI attributes the bridges write: names with no OTel semconv constant
+and the request parameter mapping. LangChain's `ls_provider` aliases are in
+`instrumentation/shared/langsmith_metadata.py`, shared with the LangChain
+instrumentation."""
 
 from __future__ import annotations
 
@@ -29,14 +31,6 @@ GEN_AI_USAGE_COST = "gen_ai.usage.cost"
 GEN_AI_REQUEST_REASONING_LEVEL = "gen_ai.request.reasoning.level"
 GEN_AI_REQUEST_REASONING_SUMMARY = "gen_ai.request.reasoning_summary"
 GEN_AI_REQUEST_SERVICE_TIER = "gen_ai.request.service_tier"
-
-# LangChain's `ls_provider` values that differ from the provider names in
-# Laminar's model prices.
-LS_PROVIDER_ALIASES = {
-    "amazon_bedrock": "bedrock",
-    "google_vertexai": "vertex_ai",
-    "google_genai": "gemini",
-}
 
 # Model parameter keys (Langfuse `model_parameters`, openinference
 # `llm.invocation_parameters`) -> the request attributes Laminar's own

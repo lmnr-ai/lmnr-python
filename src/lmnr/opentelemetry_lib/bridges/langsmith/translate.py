@@ -19,6 +19,7 @@ from opentelemetry.semconv._incubating.attributes.gen_ai_attributes import (
     GEN_AI_REQUEST_MODEL,
     GEN_AI_REQUEST_STOP_SEQUENCES,
     GEN_AI_REQUEST_TEMPERATURE,
+    GEN_AI_RESPONSE_FINISH_REASONS,
     GEN_AI_RESPONSE_ID,
     GEN_AI_RESPONSE_MODEL,
     GEN_AI_SYSTEM,
@@ -36,10 +37,20 @@ from lmnr.opentelemetry_lib.bridges.shared.attributes import (
     GEN_AI_USAGE_INPUT_COST,
     GEN_AI_USAGE_OUTPUT_COST,
     LLM_USAGE_TOTAL_TOKENS,
-    LS_PROVIDER_ALIASES,
     model_parameter_attributes,
 )
 from lmnr.opentelemetry_lib.bridges.shared.messages import normalize_messages
+from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.langsmith_metadata import (
+    finish_reason,
+    is_hidden,
+    provider_name,
+    session_id,
+    user_id,
+    user_tags,
+)
+from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.reasoning import (
+    reasoning_attributes,
+)
 from lmnr.opentelemetry_lib.tracing.attributes import (
     ASSOCIATION_PROPERTIES,
     SESSION_ID,
@@ -52,31 +63,9 @@ from lmnr.sdk.utils import json_dumps
 # LangSmith run types recorded as LLM / TOOL spans; the rest are DEFAULT.
 LLM_RUN_TYPES = frozenset({"llm", "embedding"})
 TOOL_RUN_TYPES = frozenset({"tool"})
-
-# Metadata keys LangSmith reads as a thread id, in the order its UI does.
-SESSION_METADATA_KEYS = ("session_id", "thread_id", "conversation_id")
-USER_METADATA_KEY = "user_id"
-
-# Metadata that LangSmith, LangChain and LangGraph add themselves. Not the
-# user's trace metadata, so it is left out of Laminar's.
-_INTERNAL_METADATA_PREFIXES = ("ls_", "langgraph_", "LANGSMITH_", "LANGCHAIN_", "__")
-_INTERNAL_METADATA_KEYS = frozenset(
-    {
-        "revision_id",
-        "lc_versions",
-        "_type",
-        "usage_metadata",
-        "checkpoint_ns",
-        "checkpoint_id",
-        *SESSION_METADATA_KEYS,
-        USER_METADATA_KEY,
-    }
-)
-
-# Run tags LangChain and LangGraph add to mark steps (`seq:step:1`,
-# `graph:step:2`, `map:key:...`) and LangSmith's own `langsmith:*` markers.
-_INTERNAL_TAG = re.compile(r"^(seq:step:\d+|graph:step:\d+|map:key:.*|langsmith:.*)$")
-HIDDEN_TAG = "langsmith:hidden"
+# LangChain run types whose payloads are kept as they are; every other
+# LangChain run (chains, graphs, prompts, parsers) is chain-like.
+_PAYLOAD_RUN_TYPES = LLM_RUN_TYPES | TOOL_RUN_TYPES | {"retriever"}
 
 # Nested LangChain runs that only glue steps together; the LangChain
 # instrumentation records no span for them either (see `langchain/AGENTS.md`).
@@ -130,6 +119,14 @@ def is_langchain_run(extra: Mapping[str, Any] | None) -> bool:
     runtime = _dict((extra or {}).get("runtime"))
     library = runtime.get("library") if runtime else None
     return isinstance(library, str) and library.startswith("langchain")
+
+
+def is_chain_like(run_type: Any, is_langchain: bool) -> bool:
+    """A LangChain run the LangChain instrumentation records through its
+    chain callbacks: graphs, nodes, sequences, prompt templates, output
+    parsers. Their payloads are graph state, rendered prompts or whole AI
+    messages, repeated on every level."""
+    return is_langchain and run_type not in _PAYLOAD_RUN_TYPES
 
 
 def span_type(run_type: str | None) -> str:
@@ -335,9 +332,9 @@ def input_attributes(
     """`gen_ai.input.messages` / `gen_ai.tool.definitions` for an LLM run
     with a recognized shape, `lmnr.span.input` otherwise.
 
-    LangChain chain runs (graphs, nodes, sequences) carry whole graph state
-    as input and output, so only its known-small keys are kept, as the
-    LangChain instrumentation does.
+    Chain-like LangChain runs carry whole graph state, rendered prompts or
+    AI messages as input and output, so only known-small keys are kept, as
+    the LangChain instrumentation does.
     """
     if inputs is None or inputs == {}:
         return {}
@@ -351,7 +348,7 @@ def input_attributes(
             if tools:
                 out[GEN_AI_TOOL_DEFINITIONS] = json_dumps(tools)
             return out
-    if is_langchain and run_type == "chain":
+    if is_chain_like(run_type, is_langchain):
         kept = _small_state(inputs)
         return {SPAN_INPUT: json_dumps(kept)} if kept else {}
     return {SPAN_INPUT: json_dumps(inputs)}
@@ -367,7 +364,7 @@ def output_attributes(
         messages = llm_output(outputs)
         if messages is not None:
             return {GEN_AI_OUTPUT_MESSAGES: json_dumps(normalize_messages(messages, True))}
-    if is_langchain and run_type == "chain":
+    if is_chain_like(run_type, is_langchain):
         kept = _small_state(outputs)
         return {SPAN_OUTPUT: json_dumps(kept)} if kept else {}
     return {SPAN_OUTPUT: json_dumps(outputs)}
@@ -376,20 +373,68 @@ def output_attributes(
 # --- model, provider, usage --------------------------------------------------
 
 
+def _generations(outputs: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Every generation of a LangChain LLM result, across the batch."""
+    out: list[dict[str, Any]] = []
+    for batch in _list(outputs.get("generations")) or []:
+        items = cast(list[Any], batch) if isinstance(batch, list) else [batch]
+        out.extend(gen for item in items if (gen := _dict(item)) is not None)
+    return out
+
+
+def _message_fields(generation: Mapping[str, Any]) -> dict[str, Any]:
+    message = _dict(generation.get("message")) or {}
+    return _dict(message.get("kwargs")) or _dict(message.get("data")) or {}
+
+
+def _add(total: float | None, value: Any) -> int | float | None:
+    number = _number(value)
+    return total if number is None else (total or 0) + number
+
+
+def _generations_usage(outputs: Mapping[str, Any]) -> dict[str, Any] | None:
+    """`usage_metadata` summed over every generation's AI message, as the
+    LangChain instrumentation sums it."""
+    usages = [
+        usage
+        for generation in _generations(outputs)
+        if (usage := _dict(_message_fields(generation).get("usage_metadata"))) is not None
+    ]
+    if not usages:
+        return None
+    totals: dict[str, int | float | None] = dict.fromkeys(
+        ("input", "output", "cache_read", "cache_creation", "reasoning")
+    )
+    for usage in usages:
+        input_details = _dict(usage.get("input_token_details")) or {}
+        output_details = _dict(usage.get("output_token_details")) or {}
+        totals["input"] = _add(totals["input"], usage.get("input_tokens"))
+        totals["output"] = _add(totals["output"], usage.get("output_tokens"))
+        totals["cache_read"] = _add(totals["cache_read"], input_details.get("cache_read"))
+        totals["cache_creation"] = _add(
+            totals["cache_creation"], input_details.get("cache_creation")
+        )
+        totals["reasoning"] = _add(totals["reasoning"], output_details.get("reasoning"))
+    return {
+        "input_tokens": totals["input"],
+        "output_tokens": totals["output"],
+        "input_token_details": {
+            "cache_read": totals["cache_read"],
+            "cache_creation": totals["cache_creation"],
+        },
+        "output_token_details": {"reasoning": totals["reasoning"]},
+    }
+
+
 def _usage_metadata(outputs: Any, metadata: Mapping[str, Any]) -> dict[str, Any] | None:
     """LangSmith's `usage_metadata`, where its backend looks for it: in the
     outputs, in the run's metadata (streamed / integration runs), or on
-    LangChain's AI message."""
+    LangChain's AI messages."""
     data = _dict(outputs) or {}
     usage = _dict(data.get("usage_metadata")) or _dict(metadata.get("usage_metadata"))
     if usage is not None:
         return usage
-    generation = _first_generation(data)
-    if generation is not None:
-        message = _dict(generation.get("message")) or {}
-        fields = _dict(message.get("kwargs")) or _dict(message.get("data")) or {}
-        return _dict(fields.get("usage_metadata"))
-    return None
+    return _generations_usage(data)
 
 
 def _provider_usage(outputs: Any) -> dict[str, Any] | None:
@@ -484,13 +529,14 @@ def request_attributes(
     model = model or params.get("model_name")
     if isinstance(model, str) and model:
         out[GEN_AI_REQUEST_MODEL] = model
-    provider = metadata.get("ls_provider")
-    if isinstance(provider, str) and provider:
-        out[GEN_AI_SYSTEM] = LS_PROVIDER_ALIASES.get(provider, provider)
+    if provider := provider_name(metadata):
+        out[GEN_AI_SYSTEM] = provider
     # The request's own parameters: LangChain's invocation params, or the
     # kwargs a wrapper recorded as inputs.
     mapped, _rest = model_parameter_attributes(params or data)
     out.update(mapped)
+    # Thinking / reasoning settings, as Laminar's instrumentations record them
+    out.update(reasoning_attributes(params or data))
     for key, attr in _LS_REQUEST_PARAMETERS:
         value = _number(metadata.get(key))
         if value is not None and attr not in out:
@@ -506,9 +552,22 @@ def request_attributes(
     return out
 
 
+def _finish_reasons(data: Mapping[str, Any]) -> list[str]:
+    """Each generation's (LangChain) or choice's (OpenAI) finish reason, or a
+    message's `stop_reason` (Anthropic), deduplicated."""
+    raw: list[Any] = []
+    for generation in _generations(data):
+        info = _dict(generation.get("generation_info")) or {}
+        raw.append(info.get("finish_reason") or info.get("stop_reason"))
+    for choice in _list(data.get("choices")) or []:
+        raw.append((_dict(choice) or {}).get("finish_reason"))
+    raw.append(data.get("stop_reason"))
+    return list(dict.fromkeys(reason for value in raw if (reason := finish_reason(value))))
+
+
 def response_attributes(outputs: Any) -> dict[str, AttributeValue]:
-    """Response model and id: OpenAI / Anthropic response fields, or the
-    `response_metadata` on LangChain's AI message."""
+    """Response model, id and finish reasons: OpenAI / Anthropic response
+    fields, or the `response_metadata` on LangChain's AI message."""
     data = _dict(outputs) or {}
     model: Any = data.get("model")
     response_id: Any = data.get("id")
@@ -527,65 +586,31 @@ def response_attributes(outputs: Any) -> dict[str, AttributeValue]:
         out[GEN_AI_RESPONSE_MODEL] = model
     if isinstance(response_id, str) and response_id:
         out[GEN_AI_RESPONSE_ID] = response_id
+    if finish_reasons := _finish_reasons(data):
+        out[GEN_AI_RESPONSE_FINISH_REASONS] = finish_reasons
     return out
 
 
 # --- session, user, tags, metadata -------------------------------------------
 
 
-def _text(value: Any) -> str | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return str(value)
-    if isinstance(value, str) and value:
-        return value
-    return None
-
-
-def association_attributes(
-    metadata: Mapping[str, Any],
-    tags: Any,
-    is_root: bool,
-    invocation_params: Any = None,
-) -> dict[str, AttributeValue]:
-    """Session, user, tags and (on the root run) trace metadata.
+def association_attributes(metadata: Mapping[str, Any], tags: Any) -> dict[str, AttributeValue]:
+    """Session, user and tags, read as the LangChain instrumentation reads
+    them (`langsmith_metadata.py`).
 
     LangSmith groups runs into threads by the `session_id`, `thread_id` or
     `conversation_id` metadata key (LangGraph sets `thread_id`), which
-    becomes Laminar's session. Metadata is inherited by child runs in
-    LangSmith, so only the root run's becomes Laminar trace metadata,
-    without the keys LangSmith, LangChain and LangGraph add themselves.
+    becomes Laminar's session. Run metadata is not recorded: LangChain and
+    LangGraph fill it with their own keys, and the instrumentation records it
+    only on request.
     """
     out: dict[str, AttributeValue] = {}
-    for key in SESSION_METADATA_KEYS:
-        if session_id := _text(metadata.get(key)):
-            out[f"{ASSOCIATION_PROPERTIES}.{SESSION_ID}"] = session_id
-            break
-    if user_id := _text(metadata.get(USER_METADATA_KEY)):
-        out[f"{ASSOCIATION_PROPERTIES}.{USER_ID}"] = user_id
-
-    if isinstance(tags, list):
-        kept = [
-            t for t in cast(list[Any], tags) if isinstance(t, str) and not _INTERNAL_TAG.match(t)
-        ]
-        if kept := list(dict.fromkeys(kept)):
-            out[f"{ASSOCIATION_PROPERTIES}.tags"] = kept
-
-    if is_root:
-        # LangChain copies a chat model's invocation params into its metadata.
-        params = _dict(invocation_params) or {}
-        for key, value in metadata.items():
-            if (
-                key in _INTERNAL_METADATA_KEYS
-                or key.startswith(_INTERNAL_METADATA_PREFIXES)
-                or (key in params and params[key] == value)
-                or value is None
-            ):
-                continue
-            out[f"{ASSOCIATION_PROPERTIES}.metadata.{key}"] = (
-                value if isinstance(value, (str, bool, int, float)) else json_dumps(value)
-            )
+    if session := session_id(metadata):
+        out[f"{ASSOCIATION_PROPERTIES}.{SESSION_ID}"] = session
+    if user := user_id(metadata):
+        out[f"{ASSOCIATION_PROPERTIES}.{USER_ID}"] = user
+    if kept := user_tags(tags):
+        out[f"{ASSOCIATION_PROPERTIES}.tags"] = kept
     return out
 
 
@@ -594,12 +619,29 @@ def is_glue_run(name: str | None, tags: Any, is_langchain: bool) -> bool:
     to the nearest recorded ancestor: LangChain's unnamed sequences and
     lambdas (as the LangChain instrumentation does) and runs LangSmith's UI
     hides (`langsmith:hidden`)."""
-    if isinstance(tags, list) and HIDDEN_TAG in cast(list[Any], tags):
-        return True
-    return is_langchain and name in GLUE_RUN_NAMES
+    return is_hidden(tags) or (is_langchain and name in GLUE_RUN_NAMES)
 
 
-# --- tools --------------------------------------------------------------------
+# --- agents and tools ---------------------------------------------------------
+
+
+def agent_attributes(
+    run_type: Any, name: str, run_id: str, is_langchain: bool, is_root: bool
+) -> dict[str, AttributeValue]:
+    """A chain-like LangChain run's GenAI operation, as the LangChain
+    instrumentation records it: the root of a LangChain run tree (a graph, a
+    chain) invokes an agent, nested ones (nodes, steps) execute a task.
+    app-server renames an `invoke_agent` span to `gen_ai.agent.name`, which
+    is already the span's name here."""
+    if not is_chain_like(run_type, is_langchain):
+        return {}
+    if not is_root:
+        return {"gen_ai.operation.name": "execute_task"}
+    return {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.agent.name": name,
+        "gen_ai.agent.id": run_id,
+    }
 
 
 def tool_attributes(

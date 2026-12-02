@@ -89,19 +89,13 @@ def test_traceable(laminar: Laminar) -> None:
     assert llm_attrs["gen_ai.usage.output_tokens"] == 2
     assert llm_attrs["llm.usage.total_tokens"] == 5
 
-    # Session / user from metadata on every span, trace metadata on the root
-    # only, without LangSmith's own keys.
+    # Session / user from metadata on every span; run metadata itself is not
+    # recorded, as in the LangChain instrumentation.
     for span in (agent, search, llm):
         assert attrs(span)[f"{ASSOCIATION_PROPERTIES}.session_id"] == "s-1"
         assert attrs(span)[f"{ASSOCIATION_PROPERTIES}.user_id"] == "u-1"
         assert attrs(span)[f"{ASSOCIATION_PROPERTIES}.tags"] == ("t1",)
-    metadata = {
-        k.removeprefix(f"{ASSOCIATION_PROPERTIES}.metadata."): v
-        for k, v in attrs(agent).items()
-        if k.startswith(f"{ASSOCIATION_PROPERTIES}.metadata.")
-    }
-    assert metadata == {"env": "test"}
-    assert not any(k.startswith(f"{ASSOCIATION_PROPERTIES}.metadata.") for k in attrs(llm))
+        assert not any(k.startswith(f"{ASSOCIATION_PROPERTIES}.metadata.") for k in attrs(span))
 
 
 def test_error(laminar: Laminar) -> None:
@@ -109,6 +103,8 @@ def test_error(laminar: Laminar) -> None:
     [event] = span.events
     assert event.name == "exception"
     assert dict(event.attributes or {})["exception.type"] == "ValueError"
+    # As the LangChain instrumentation records a failed run
+    assert attrs(span)["error.type"] == "ValueError"
     assert dict(event.attributes or {})["exception.message"] == "bad input"
     assert "Traceback" in str(dict(event.attributes or {})["exception.stacktrace"])
 
@@ -211,6 +207,7 @@ def test_langchain(laminar: Laminar) -> None:
     assert a["gen_ai.usage.input_tokens"] == 20
     assert a["gen_ai.usage.cache_read.input_tokens"] == 4
     assert json.loads(str(a["gen_ai.tool.definitions"]))[0]["function"]["name"] == "get_weather"
+    assert a["gen_ai.response.finish_reasons"] == ("tool_call",)
     assert messages(first, "gen_ai.input.messages") == [
         {"role": "user", "content": "Weather in Paris?"}
     ]
@@ -235,8 +232,17 @@ def test_langchain(laminar: Laminar) -> None:
     # LangChain's thread id is the session; step tags are dropped.
     assert a[f"{ASSOCIATION_PROPERTIES}.session_id"] == "th-1"
     assert attrs(agent)[f"{ASSOCIATION_PROPERTIES}.tags"] == ("lc-tag",)
-    # The root's metadata is only internal keys (and the thread id).
+    # Run metadata is not recorded, as in the LangChain instrumentation.
     assert not any(k.startswith(f"{ASSOCIATION_PROPERTIES}.metadata.") for k in attrs(root))
+
+    # The LangChain instrumentation's GenAI operations: the root invokes an
+    # agent, nested chains execute a task.
+    assert attrs(root)["gen_ai.operation.name"] == "invoke_agent"
+    assert attrs(root)["gen_ai.agent.name"] == "RunnableSequence"
+    assert attrs(root)["gen_ai.agent.id"] == attrs(root)["langsmith.run.id"]
+    assert attrs(agent)["gen_ai.operation.name"] == "execute_task"
+    assert "gen_ai.agent.name" not in attrs(agent)
+    assert attrs(tool)["gen_ai.operation.name"] == "execute_tool"
 
 
 def test_langgraph(laminar: Laminar) -> None:
@@ -250,6 +256,156 @@ def test_langgraph(laminar: Laminar) -> None:
     for span in (graph, plan, act):
         assert attrs(span)[f"{ASSOCIATION_PROPERTIES}.session_id"] == "thread-42"
         assert f"{ASSOCIATION_PROPERTIES}.tags" not in attrs(span)
+    assert attrs(graph)["gen_ai.operation.name"] == "invoke_agent"
+    assert attrs(graph)["gen_ai.agent.name"] == "LangGraph"
+    assert attrs(plan)["gen_ai.operation.name"] == "execute_task"
+
+
+LANGCHAIN_EXTRA = {"runtime": {"library": "langchain-core"}}
+
+
+def _record(laminar: Laminar, *runs: dict[str, Any]) -> dict[str, ReadableSpan]:
+    """Each run sent complete, in order (parents first)."""
+    recorder = LangSmithRunRecorder(laminar.processor, laminar.provider, bridge_version="0.16.2")
+    for run in runs:
+        recorder.on_create(
+            {
+                "start_time": "2026-12-01T00:00:00+00:00",
+                "end_time": "2026-12-01T00:00:01+00:00",
+                **run,
+                "trace_id": runs[0]["id"],
+            },
+            Context(),
+        )
+    return {span.name: span for span in laminar.spans()}
+
+
+def _ai_message(content: str, usage: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "lc": 1,
+        "type": "constructor",
+        "id": ["langchain", "schema", "messages", "AIMessage"],
+        "kwargs": {"content": content, "type": "ai", "usage_metadata": usage},
+    }
+
+
+def test_langchain_llm_run_matches_the_instrumentation(laminar: Laminar) -> None:
+    # A batch of two generations: usage and finish reasons over all of them,
+    # thinking settings from the invocation params, and no response model when
+    # the result doesn't report one (the request model doesn't stand in)
+    usage = {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "total_tokens": 15,
+        "input_token_details": {"cache_read": 2},
+        "output_token_details": {"reasoning": 1},
+    }
+    spans = _record(
+        laminar,
+        {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "name": "ChatAnthropic",
+            "run_type": "llm",
+            "inputs": {"messages": [[{"role": "user", "content": "hi"}]]},
+            "outputs": {
+                "generations": [
+                    [
+                        {
+                            "text": "a",
+                            "generation_info": {"stop_reason": "end_turn"},
+                            "message": _ai_message("a", usage),
+                        }
+                    ],
+                    [
+                        {
+                            "text": "b",
+                            "generation_info": {"stop_reason": "max_tokens"},
+                            "message": _ai_message("b", usage),
+                        }
+                    ],
+                ]
+            },
+            "extra": {
+                **LANGCHAIN_EXTRA,
+                "metadata": {"ls_provider": "anthropic", "ls_model_name": "claude-x"},
+                "invocation_params": {"thinking": {"type": "enabled", "budget_tokens": 1024}},
+            },
+        },
+    )
+    a = attrs(spans["ChatAnthropic"])
+    assert a["gen_ai.usage.input_tokens"] == 20
+    assert a["gen_ai.usage.output_tokens"] == 10
+    assert a["llm.usage.total_tokens"] == 30
+    assert a["gen_ai.usage.cache_read.input_tokens"] == 4
+    assert a["gen_ai.usage.reasoning.output_tokens"] == 2
+    assert a["gen_ai.response.finish_reasons"] == ("stop", "length")
+    assert a["gen_ai.request.thinking_type"] == "enabled"
+    assert a["gen_ai.request.thinking_budget"] == 1024
+    assert a["gen_ai.request.model"] == "claude-x"
+    assert "gen_ai.response.model" not in a
+    assert a["gen_ai.system"] == "anthropic"
+
+
+def test_prompt_and_parser_payloads_are_not_recorded(laminar: Laminar) -> None:
+    # Prompt templates and output parsers carry the rendered prompt and the
+    # whole AI message; like chains, only known-small keys would stay
+    root_id = "00000000-0000-0000-0000-000000000001"
+    spans = _record(
+        laminar,
+        {"id": root_id, "name": "chain", "run_type": "chain", "extra": LANGCHAIN_EXTRA},
+        {
+            "id": "00000000-0000-0000-0000-000000000002",
+            "parent_run_id": root_id,
+            "name": "ChatPromptTemplate",
+            "run_type": "prompt",
+            "inputs": {"question": "q", "steps_taken": 1},
+            "outputs": {"output": {"messages": [{"role": "user", "content": "q"}]}},
+            "extra": LANGCHAIN_EXTRA,
+        },
+        {
+            "id": "00000000-0000-0000-0000-000000000003",
+            "parent_run_id": root_id,
+            "name": "StrOutputParser",
+            "run_type": "parser",
+            "inputs": {"input": _ai_message("answer", {})},
+            "outputs": {"output": "answer"},
+            "extra": LANGCHAIN_EXTRA,
+        },
+    )
+    prompt, parser = attrs(spans["ChatPromptTemplate"]), attrs(spans["StrOutputParser"])
+    assert json.loads(prompt[SPAN_INPUT]) == {"steps_taken": 1}
+    assert SPAN_OUTPUT not in prompt
+    assert SPAN_INPUT not in parser and SPAN_OUTPUT not in parser
+    assert prompt["gen_ai.operation.name"] == "execute_task"
+
+
+def test_langchain_root_under_a_traceable_is_an_agent(laminar: Laminar) -> None:
+    # A chain called from a `@traceable` is the root of its LangChain run
+    # tree, where the LangChain instrumentation would start: kept even when
+    # it is glue, and an agent
+    root_id = "00000000-0000-0000-0000-000000000001"
+    seq_id = "00000000-0000-0000-0000-000000000002"
+    spans = _record(
+        laminar,
+        {"id": root_id, "name": "outer", "run_type": "chain"},
+        {
+            "id": seq_id,
+            "parent_run_id": root_id,
+            "name": "RunnableSequence",
+            "run_type": "chain",
+            "extra": LANGCHAIN_EXTRA,
+        },
+        {
+            "id": "00000000-0000-0000-0000-000000000003",
+            "parent_run_id": seq_id,
+            "name": "RunnableLambda",
+            "run_type": "chain",
+            "extra": LANGCHAIN_EXTRA,
+        },
+    )
+    assert sorted(spans) == ["RunnableSequence", "outer"]
+    assert "gen_ai.operation.name" not in attrs(spans["outer"])
+    assert attrs(spans["RunnableSequence"])["gen_ai.operation.name"] == "invoke_agent"
 
 
 @pytest.mark.parametrize("scenario", sorted(FIXTURES))

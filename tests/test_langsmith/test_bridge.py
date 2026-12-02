@@ -258,11 +258,13 @@ def test_langchain_tool_runs_carry_the_tool_call_identity(
     assert a["gen_ai.tool.call.id"] == "call_1"
 
 
+@pytest.mark.parametrize("under_traceable", [False, True])
 def test_langgraph_topology_lands_on_the_graph_run(
     laminar: Laminar,
     bridge: LangSmithBridge,
     langsmith: LangSmith,
     monkeypatch: pytest.MonkeyPatch,
+    under_traceable: bool,
 ) -> None:
     from typing import TypedDict
 
@@ -305,9 +307,22 @@ def test_langgraph_topology_lands_on_the_graph_run(
             finally:
                 LANGGRAPH_TOPOLOGY.reset(token)
 
-    with tracing_v2_enabled(client=langsmith.client):
+    # A graph called from a `@traceable` is still the root of its LangChain
+    # run tree, where the LangChain instrumentation records the topology
+    @traceable(name="outer")
+    def outer() -> None:
         _ = list(steps())
+
+    if under_traceable:
+        with tracing_context(enabled=True, client=langsmith.client):
+            outer()
+    else:
+        with tracing_v2_enabled(client=langsmith.client):
+            _ = list(steps())
     a = dict(laminar.span("LangGraph").attributes or {})
+    if under_traceable:
+        assert parent_id(laminar.span("LangGraph")) == ids(laminar.span("outer")).span_id
+    assert a["gen_ai.operation.name"] == "invoke_agent"
     assert a[f"{ASSOCIATION_PROPERTIES}.langgraph.nodes"] == topology["langgraph.nodes"]
     assert '"step"' in topology["langgraph.nodes"]
     assert f"{ASSOCIATION_PROPERTIES}.langgraph.nodes" not in dict(

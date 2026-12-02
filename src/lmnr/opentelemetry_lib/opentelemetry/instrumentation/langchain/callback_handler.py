@@ -48,6 +48,13 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.langchain.vendor_detec
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.context_keys import (
     LANGGRAPH_TOPOLOGY,
 )
+from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.langsmith_metadata import (
+    is_hidden,
+    provider_name,
+    session_id,
+    user_id,
+    user_tags,
+)
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.types import (
     LaminarInstrumentationScopeAttributes,
 )
@@ -60,9 +67,14 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.utils import (
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.wrapper_helpers import (
     set_instrumentation_scope_attributes,
 )
-from lmnr.opentelemetry_lib.tracing.attributes import SPAN_INPUT, SPAN_OUTPUT
+from lmnr.opentelemetry_lib.tracing.attributes import (
+    ASSOCIATION_PROPERTIES,
+    SPAN_INPUT,
+    SPAN_OUTPUT,
+)
 from lmnr.opentelemetry_lib.tracing.context import (
     CONTEXT_SESSION_ID_KEY,
+    CONTEXT_USER_ID_KEY,
     attach_context,
     detach_context,
     get_current_context,
@@ -89,8 +101,6 @@ _PROVIDER_INSTRUMENTORS: dict[str, tuple[str, str]] = {
 # Default run names of LangChain's composition glue: a `|` pipeline and an
 # anonymous function in it. Nested, they add a trace level and no information.
 _GLUE_RUN_NAMES = frozenset({"RunnableSequence", "RunnableLambda"})
-# LangSmith's thread keys, in the order it reads them
-_SESSION_METADATA_KEYS = ("session_id", "thread_id", "conversation_id")
 
 
 @cache
@@ -162,7 +172,6 @@ class _Run:
     isolated_token: Token[Context] | None = None
     global_tokens: list[object] = field(default_factory=list)
     suppress_flag: _SuppressWhileRunning | None = None
-    request_model: str | None = None
 
 
 def _detach_global(token: object) -> None:
@@ -249,22 +258,6 @@ def _thread_id(metadata: Mapping[str, Any] | None, kwargs: Mapping[str, Any]) ->
     return str(thread_id) if thread_id is not None else None
 
 
-def _session_id(metadata: Mapping[str, Any] | None) -> str | None:
-    """The run's thread, which becomes the Laminar session.
-
-    LangSmith groups traces into a thread (a conversation) by the first of
-    these metadata keys it finds; LangGraph's `thread_id` reaches the metadata
-    from `config.configurable`. Same keys and order as the LangSmith bridge.
-    """
-    for key in _SESSION_METADATA_KEYS:
-        value = (metadata or {}).get(key)
-        if isinstance(value, bool):
-            continue
-        if isinstance(value, (int, float)) or (isinstance(value, str) and value):
-            return str(value)
-    return None
-
-
 class LaminarCallbackHandler(BaseCallbackHandler):
     """Records LangChain runs as Laminar spans.
 
@@ -327,14 +320,16 @@ class LaminarCallbackHandler(BaseCallbackHandler):
             parent_context = self._handed_off[parent_run_id]
         else:
             parent_context = get_current_context()
-        # A session the run inherits (`observe(session_id=...)`, an outer run's
-        # thread) wins over the run's own, as it does in the LangSmith bridge.
-        # Set in the context, so child runs and provider SDK spans under this
-        # run join the session too.
-        if not get_value(CONTEXT_SESSION_ID_KEY, parent_context) and (
-            session_id := _session_id(metadata)
+        # The run's thread and user, as LangSmith reads them from its metadata.
+        # Ones the run inherits (`observe(session_id=...)`, an outer run's
+        # thread) win, as in the LangSmith bridge. Set in the context, so child
+        # runs and provider SDK spans under this run get them too.
+        for key, value in (
+            (CONTEXT_SESSION_ID_KEY, session_id(metadata)),
+            (CONTEXT_USER_ID_KEY, user_id(metadata)),
         ):
-            parent_context = set_value(CONTEXT_SESSION_ID_KEY, session_id, parent_context)
+            if value and not get_value(key, parent_context):
+                parent_context = set_value(key, value, parent_context)
         if skip:
             # No span, but the run still attaches its parent's context: code
             # in its body may run in a task the parent's context never reached
@@ -348,8 +343,8 @@ class LaminarCallbackHandler(BaseCallbackHandler):
             if span is None:
                 return None
             set_instrumentation_scope_attributes(span, self._scope)
-            if tags:
-                set_span_attribute(span, "langchain.tags", tags)
+            if kept_tags := user_tags(tags):
+                span.set_attribute(f"{ASSOCIATION_PROPERTIES}.tags", kept_tags)
             if get_instrument_option("langchain", "record_metadata") and (
                 sanitized := sanitize_metadata(metadata)
             ):
@@ -485,7 +480,9 @@ class LaminarCallbackHandler(BaseCallbackHandler):
             return None
 
         name = _run_name(serialized, kwargs)
-        vendor = detect_vendor_from_class(_class_name(serialized))
+        # LangChain's own provider name, which Laminar's model prices use;
+        # the model class only for integrations that don't report one
+        vendor = provider_name(metadata) or detect_vendor_from_class(_class_name(serialized))
         span = self._start_run(
             run_id,
             parent_run_id,
@@ -501,9 +498,7 @@ class LaminarCallbackHandler(BaseCallbackHandler):
             suppress_downstream=True,
         )
         if span is not None:
-            self._runs[run_id].request_model = set_request_attributes(
-                span, serialized, metadata, kwargs
-            )
+            set_request_attributes(span, serialized, metadata, kwargs)
         return span
 
     def _set_output(self, run_id: UUID, output: Any) -> None:
@@ -540,10 +535,11 @@ class LaminarCallbackHandler(BaseCallbackHandler):
         **kwargs: Any,
     ) -> None:
         name = _run_name(serialized, kwargs)
-        # A nested glue run gets no span; its children nest under its parent.
-        # A root one is kept, or each step of a bare `chain.invoke()` would
-        # start a trace of its own.
-        if self._has_run(parent_run_id) and _is_glue_run(name):
+        # A nested glue run, or one LangSmith hides (LangGraph's `__start__`),
+        # gets no span; its children nest under its parent. A root one is
+        # kept, or each step of a bare `chain.invoke()` would start a trace of
+        # its own.
+        if self._has_run(parent_run_id) and (is_hidden(tags) or _is_glue_run(name)):
             _ = self._start_run(run_id, parent_run_id, name, metadata=metadata, skip=True)
             return
         span = self._start_chain_like(run_id, parent_run_id, name, tags, metadata, kwargs)
@@ -623,7 +619,7 @@ class LaminarCallbackHandler(BaseCallbackHandler):
         try:
             run = self._runs.get(run_id)
             if run is not None and run.span is not None:
-                set_response_attributes(run.span, response, run.request_model)
+                set_response_attributes(run.span, response)
         finally:
             self._end_run(run_id)
 

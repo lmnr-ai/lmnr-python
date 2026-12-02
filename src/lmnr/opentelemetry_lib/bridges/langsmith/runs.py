@@ -37,6 +37,7 @@ from opentelemetry.util.types import AttributeValue
 from lmnr.opentelemetry_lib.bridges.base import Bridge
 from lmnr.opentelemetry_lib.bridges.langsmith.translate import (
     LLM_RUN_TYPES,
+    agent_attributes,
     association_attributes,
     exception_attributes,
     input_attributes,
@@ -143,6 +144,9 @@ class _Node:
     span_id: int
     path: list[str]
     ids_path: list[str]
+    # Recorded by LangChain's tracer: a LangChain run under it is not the root
+    # of a LangChain run tree
+    is_langchain: bool = False
 
 
 @dataclass
@@ -229,10 +233,18 @@ class LangSmithRunRecorder:
                 parent_span_id = None
                 parent_path, parent_ids_path = [], []
 
-        skipped = parent is not None and is_glue_run(name, tags, is_langchain)
+        # The root of a LangChain run tree (a graph or chain, maybe called
+        # from a `@traceable`) is where the LangChain instrumentation's root
+        # run would be: kept even if it is glue, an agent, the graph's topology.
+        langchain_root = is_langchain and not (parent is not None and parent.is_langchain)
+        skipped = (
+            parent is not None and not langchain_root and is_glue_run(name, tags, is_langchain)
+        )
         if skipped:
             assert parent is not None
-            node = _Node(trace_id, parent.span_id, parent_path, parent_ids_path)
+            node = _Node(
+                trace_id, parent.span_id, parent_path, parent_ids_path, parent.is_langchain
+            )
         else:
             span_id = span_id_for(run_id)
             node = _Node(
@@ -240,6 +252,7 @@ class LangSmithRunRecorder:
                 span_id,
                 [*parent_path, name],
                 [*parent_ids_path, _ids_path_entry(span_id)],
+                is_langchain,
             )
         open_run = _OpenRun(
             node=node,
@@ -259,11 +272,15 @@ class LangSmithRunRecorder:
                 open_run.input_attributes.update(
                     request_attributes(run.get("inputs"), metadata_of(run), invocation_params)
                 )
+            open_run.extra_attributes.update(
+                agent_attributes(run_type, name, run_id, is_langchain, langchain_root)
+            )
             # LangGraph's topology (published by Laminar's langgraph
             # instrumentation around each graph step) belongs on the
-            # graph's own run, the first chain run of the step.
+            # graph's own run, the first chain run of the step. A nested
+            # graph's run consumes it without recording it.
             if topology and is_langchain and run_type == "chain":
-                if not parent_run_id:
+                if langchain_root:
                     for key, value in topology.items():
                         open_run.extra_attributes[f"{ASSOCIATION_PROPERTIES}.{key}"] = value
                 topology.clear()
@@ -378,14 +395,7 @@ class LangSmithRunRecorder:
         attributes.update(
             tool_attributes(cast(str | None, run_type), str(run.get("name") or "run"), extra)
         )
-        attributes.update(
-            association_attributes(
-                metadata,
-                run.get("tags"),
-                is_root=not run.get("parent_run_id"),
-                invocation_params=invocation_params,
-            )
-        )
+        attributes.update(association_attributes(metadata, run.get("tags")))
         attributes.update(open_run.extra_attributes)
 
         start_ns = _time_ns(run.get("start_time")) or time.time_ns()
@@ -422,7 +432,9 @@ class LangSmithRunRecorder:
         error = run.get("error")
         if isinstance(error, str) and error:
             # Laminar marks a span failed only by an `exception` event.
-            span.add_event("exception", exception_attributes(error), timestamp=end_ns)
+            event = exception_attributes(error)
+            span.add_event("exception", event, timestamp=end_ns)
+            span.set_attribute("error.type", str(event["exception.type"]).rsplit(".", 1)[-1])
             span.set_status(Status(StatusCode.ERROR, error.split("\n", 1)[0]))
         span.end(end_time=max(end_ns, start_ns))
 

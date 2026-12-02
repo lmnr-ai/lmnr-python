@@ -14,10 +14,9 @@ from typing import Any, cast
 
 from opentelemetry.trace import Span
 
-from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.utils import (
-    dont_throw,
-    set_span_attribute,
-)
+from lmnr.sdk.log import get_default_logger
+
+logger = get_default_logger(__name__)
 
 # OpenAI / Groq / LiteLLM `reasoning_effort`, OpenAI Responses `reasoning.effort`
 GEN_AI_REQUEST_REASONING_LEVEL = "gen_ai.request.reasoning.level"
@@ -72,9 +71,8 @@ def get_reasoning_effort(params: Any) -> str | None:
     )
 
 
-@dont_throw
-def set_reasoning_attributes(span: Span, params: Any) -> None:
-    """Record whichever known reasoning / thinking shapes appear in `params`.
+def reasoning_attributes(params: Any) -> dict[str, str | int]:
+    """The known reasoning / thinking shapes in `params`, as attributes.
 
     `params` is the request kwargs or a provider config object (mapping,
     pydantic model or plain object). Malformed or unexpected values are skipped,
@@ -86,28 +84,42 @@ def set_reasoning_attributes(span: Span, params: Any) -> None:
     - Gemini (google-genai, Vertex AI): `thinking_config.thinking_budget` /
       `.thinking_level`; flat `thinking_budget` / `thinking_level` as LangChain's
       `ChatGoogleGenerativeAI` reports them
+
+    The LangSmith bridge uses it too, so this module imports nothing that
+    imports `Laminar`.
     """
-    thinking = _get(params, "thinking")
-    thinking_config = _get(params, "thinking_config")
-    attributes: dict[str, str | int | None] = {
-        GEN_AI_REQUEST_REASONING_LEVEL: get_reasoning_effort(params),
-        GEN_AI_REQUEST_THINKING_TYPE: _as_str(_get(thinking, "type")),
-        GEN_AI_REQUEST_THINKING_BUDGET: _first(
-            _as_int(_get(thinking, "budget_tokens")),
-            _as_int(_get(thinking_config, "thinking_budget")),
-            _as_int(_get(params, "thinking_budget")),
-        ),
-        GEN_AI_REQUEST_THINKING_LEVEL: _first(
-            _as_str(_get(thinking_config, "thinking_level")),
-            _as_str(_get(params, "thinking_level")),
-        ),
-        GEN_AI_REQUEST_EFFORT: _as_str(_get(_get(params, "output_config"), "effort")),
-    }
-    for name, value in attributes.items():
-        set_span_attribute(span, name, value)
+    try:
+        thinking = _get(params, "thinking")
+        thinking_config = _get(params, "thinking_config")
+        attributes: dict[str, str | int | None] = {
+            GEN_AI_REQUEST_REASONING_LEVEL: get_reasoning_effort(params),
+            GEN_AI_REQUEST_THINKING_TYPE: _as_str(_get(thinking, "type")),
+            GEN_AI_REQUEST_THINKING_BUDGET: _first(
+                _as_int(_get(thinking, "budget_tokens")),
+                _as_int(_get(thinking_config, "thinking_budget")),
+                _as_int(_get(params, "thinking_budget")),
+            ),
+            GEN_AI_REQUEST_THINKING_LEVEL: _first(
+                _as_str(_get(thinking_config, "thinking_level")),
+                _as_str(_get(params, "thinking_level")),
+            ),
+            GEN_AI_REQUEST_EFFORT: _as_str(_get(_get(params, "output_config"), "effort")),
+        }
+    except Exception:
+        logger.debug("Failed to read reasoning params", exc_info=True)
+        return {}
+    return {name: value for name, value in attributes.items() if value is not None}
 
 
-@dont_throw
+def set_reasoning_attributes(span: Span, params: Any) -> None:
+    """Record `reasoning_attributes(params)` on `span`; never raises."""
+    try:
+        for name, value in reasoning_attributes(params).items():
+            span.set_attribute(name, value)
+    except Exception:
+        logger.debug("Failed to record reasoning attributes", exc_info=True)
+
+
 def set_reasoning_usage(span: Span, usage: Any) -> None:
     """Record the reasoning token count from an OpenAI-shaped `usage`.
 
@@ -117,11 +129,12 @@ def set_reasoning_usage(span: Span, usage: Any) -> None:
     the output tokens. An explicit `0` is recorded; a missing or malformed count
     leaves the attribute unset.
     """
-    set_span_attribute(
-        span,
-        GEN_AI_USAGE_REASONING_OUTPUT_TOKENS,
-        _first(
+    try:
+        tokens = _first(
             _as_int(_get(_get(usage, "completion_tokens_details"), "reasoning_tokens")),
             _as_int(_get(_get(usage, "output_tokens_details"), "reasoning_tokens")),
-        ),
-    )
+        )
+        if tokens is not None:
+            span.set_attribute(GEN_AI_USAGE_REASONING_OUTPUT_TOKENS, tokens)
+    except Exception:
+        logger.debug("Failed to record reasoning usage", exc_info=True)

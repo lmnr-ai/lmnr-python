@@ -78,10 +78,12 @@ from lmnr.opentelemetry_lib.bridges.shared.attributes import (
     GEN_AI_USAGE_INPUT_COST,
     GEN_AI_USAGE_OUTPUT_COST,
     LLM_USAGE_TOTAL_TOKENS,
-    LS_PROVIDER_ALIASES,
     model_parameter_attributes,
 )
 from lmnr.opentelemetry_lib.bridges.shared.messages import normalize_messages
+from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.langsmith_metadata import (
+    LS_PROVIDER_ALIASES,
+)
 from lmnr.opentelemetry_lib.tracing.attributes import (
     ASSOCIATION_PROPERTIES,
     SESSION_ID,
