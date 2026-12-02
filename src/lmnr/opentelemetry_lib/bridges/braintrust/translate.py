@@ -264,12 +264,12 @@ def input_attributes(
     system prompt, which the JS wrapper keeps out of `input`."""
     if value is None:
         return {}
-    metadata = metadata or {}
+    row_metadata = metadata or {}
     if braintrust_type in LLM_SPAN_TYPES:
         messages = llm_input(value)
-        if messages is not None and metadata.get("provider") == "anthropic":
+        if messages is not None and row_metadata.get("provider") == "anthropic":
             messages = _system_first(messages)
-        instructions = metadata.get("instructions")
+        instructions = row_metadata.get("instructions")
         if (
             messages
             and isinstance(instructions, str)
@@ -390,22 +390,24 @@ def association_attributes(
     traces by, so it becomes Laminar trace metadata.
     """
     out: dict[str, AttributeValue] = {}
-    rest = dict(metadata)
-    if is_langchain(metadata):
-        # The user's metadata is the run's config metadata, without what
-        # LangChain and LangGraph add.
-        rest = {
+    # The user's metadata. For the LangChain handler, the run's config
+    # metadata, without what LangChain and LangGraph add.
+    user_metadata = (
+        {
             k: v
             for k, v in (_dict(metadata.get("metadata")) or {}).items()
             if not k.startswith(_LANGCHAIN_INTERNAL_PREFIXES)
         }
-        metadata = rest
+        if is_langchain(metadata)
+        else dict(metadata)
+    )
     for key in SESSION_METADATA_KEYS:
-        if session_id := _text(metadata.get(key)):
+        if session_id := _text(user_metadata.get(key)):
             out[f"{ASSOCIATION_PROPERTIES}.{SESSION_ID}"] = session_id
             break
-    if user_id := _text(metadata.get(USER_METADATA_KEY)):
+    if user_id := _text(user_metadata.get(USER_METADATA_KEY)):
         out[f"{ASSOCIATION_PROPERTIES}.{USER_ID}"] = user_id
+    rest = dict(user_metadata)
     for key in (*SESSION_METADATA_KEYS, USER_METADATA_KEY):
         _ = rest.pop(key, None)
 

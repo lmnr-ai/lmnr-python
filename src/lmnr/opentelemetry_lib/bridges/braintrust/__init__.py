@@ -125,12 +125,17 @@ class BraintrustBridge(LaminarBridge):
         """Braintrust flushes its last rows from its own exit handler, which
         may run after Laminar's. Flush them now, then record the spans that
         never ended."""
+        self._flush_braintrust()
+        self._end_open_spans()
+
+    def _flush_braintrust(self) -> None:
+        """Deliver the rows still queued in Braintrust's background loggers to
+        the recorder, while the tap is installed."""
         try:
             if self._tap is not None:
                 self._tap.flush_loggers()
         except Exception:
             logger.debug("Braintrust bridge failed to flush Braintrust", exc_info=True)
-        self._end_open_spans()
 
     def _end_open_spans(self) -> None:
         try:
@@ -143,7 +148,10 @@ class BraintrustBridge(LaminarBridge):
 
     @override
     def uninstall(self) -> None:
-        # `Laminar.shutdown()` uninstalls bridges before its final flush.
+        # `Laminar.shutdown()` uninstalls bridges before its final flush. Rows
+        # still in Braintrust's queue can't reach the recorder once the tap is
+        # gone, so flush them first, as at exit.
+        self._flush_braintrust()
         self._end_open_spans()
         atexit.unregister(self._at_exit)
         try:
