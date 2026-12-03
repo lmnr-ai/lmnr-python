@@ -304,7 +304,7 @@ def _build_from_streaming_response(
                 )
             ],
             usage_metadata=types.GenerateContentResponseUsageMetadata.model_validate(
-                aggregated_usage_metadata
+                {k: v for k, v in aggregated_usage_metadata.items() if not k.startswith("_")}
             ),
             model_version=model_version,
         )
@@ -368,7 +368,7 @@ async def _abuild_from_streaming_response(
                 )
             ],
             usage_metadata=types.GenerateContentResponseUsageMetadata.model_validate(
-                aggregated_usage_metadata
+                {k: v for k, v in aggregated_usage_metadata.items() if not k.startswith("_")}
             ),
             model_version=model_version,
         )
