@@ -24,6 +24,12 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.litellm.wrappers.compl
     process_completion_async_streaming_response,
     process_completion_streaming_response,
 )
+from lmnr.opentelemetry_lib.opentelemetry.instrumentation.litellm.wrappers.responses import (
+    process_responses_response,
+)
+from lmnr.opentelemetry_lib.opentelemetry.instrumentation.litellm.wrappers.responses.streaming import (
+    process_responses_streaming_response,
+)
 from lmnr.version import __version__
 
 
@@ -1881,6 +1887,33 @@ def test_litellm_responses_via_completion_bridge_creates_one_span(
     assert attributes["gen_ai.usage.input_tokens"] == 8
     assert attributes["gen_ai.usage.output_tokens"] == 8
     check_span_has_basic_attributes(spans[0])
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_litellm_responses_records_cache_write_tokens(
+    span_exporter: InMemorySpanExporter, stream: bool
+):
+    response: dict[str, Any] = {
+        "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10,
+            "total_tokens": 110,
+            "input_tokens_details": {"cached_tokens": 25, "cache_write_tokens": 40},
+        },
+    }
+    span = Laminar.start_span("litellm.responses", span_type="LLM")
+    if stream:
+        chunks = [{"type": "response.completed", "response": response}]
+        assert list(process_responses_streaming_response(span, iter(chunks))) == chunks
+    else:
+        with Laminar.use_span(span, end_on_exit=True):
+            process_responses_response(span, response)
+
+    (finished_span,) = span_exporter.get_finished_spans()
+    attributes = finished_span.attributes or {}
+    assert attributes["gen_ai.usage.cache_read.input_tokens"] == 25
+    assert attributes["gen_ai.usage.input_tokens"] == 100
+    assert attributes["gen_ai.usage.cache_write.input_tokens"] == 40
 
 
 @pytest.mark.vcr(record_mode="once")
