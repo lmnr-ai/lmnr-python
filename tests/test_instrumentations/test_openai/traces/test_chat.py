@@ -761,3 +761,119 @@ def test_chat_streaming_tool_calls_without_index(
         ("call_1", '{"city": "Paris"}'),
         ("call_2", '{"city": "Tokyo"}'),
     ]
+
+
+def _reasoning_stream_with_trailing_usage(reasoning_key: str) -> bytes:
+    """OpenAI-compatible stream emitting reasoning deltas and a trailing usage chunk without id/model."""
+
+    def chunk(payload: dict[str, Any]) -> str:
+        return f"data: {json.dumps(payload)}\n\n"
+
+    return (
+        chunk(
+            {
+                "id": "chatcmpl-reason-1",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": "qwen3:8b",
+                "service_tier": "default",
+                "system_fingerprint": "fp_reason_1",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", reasoning_key: "Let me think"},
+                        "finish_reason": None,
+                    }
+                ],
+            }
+        )
+        + chunk(
+            {
+                "id": "chatcmpl-reason-1",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": "qwen3:8b",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {reasoning_key: " step by step."},
+                        "finish_reason": None,
+                    }
+                ],
+            }
+        )
+        + chunk(
+            {
+                "id": "chatcmpl-reason-1",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": "qwen3:8b",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"content": "42"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            }
+        )
+        + chunk(
+            {
+                "id": "",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "",
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 20,
+                    "total_tokens": 30,
+                },
+            }
+        )
+        + "data: [DONE]\n\n"
+    ).encode()
+
+
+@pytest.mark.parametrize("reasoning_key", ["reasoning_content", "reasoning", "thinking"])
+def test_chat_streaming_reasoning_and_trailing_usage_chunk(
+    instrumentor: OpenAIInstrumentor,
+    span_exporter: InMemorySpanExporter,
+    reasoning_key: str,
+):
+    transport = httpx2.MockTransport(
+        lambda request: httpx2.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=_reasoning_stream_with_trailing_usage(reasoning_key),
+        )
+    )
+    client = OpenAI(
+        base_url="http://ollama.test/v1",
+        api_key="test_api_key",
+        http_client=httpx2.Client(transport=transport),
+    )
+
+    response = client.chat.completions.create(
+        model="qwen3:8b",
+        messages=[{"role": "user", "content": "What is 6 * 7?"}],
+        stream=True,
+    )
+    chunks = list(response)
+
+    assert len(chunks) == 4
+
+    spans = span_exporter.get_finished_spans()
+    assert [span.name for span in spans] == ["openai.chat"]
+    attributes = spans[0].attributes or {}
+    output_messages = json.loads(cast(str, attributes["gen_ai.output.messages"]))
+    message = output_messages[0]["message"]
+    assert message["role"] == "assistant"
+    assert message["content"] == "42"
+    assert message["reasoning_content"] == "Let me think step by step."
+    assert attributes.get("gen_ai.response.id") == "chatcmpl-reason-1"
+    assert attributes.get("gen_ai.response.model") == "qwen3:8b"
+    assert attributes.get("openai.response.service_tier") == "default"
+    assert attributes.get("openai.response.system_fingerprint") == "fp_reason_1"
+    assert attributes.get("gen_ai.usage.input_tokens") == 10
+    assert attributes.get("gen_ai.usage.output_tokens") == 20
