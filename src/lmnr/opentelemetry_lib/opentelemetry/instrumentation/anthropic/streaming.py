@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from opentelemetry.semconv._incubating.attributes.gen_ai_attributes import (
     GEN_AI_RESPONSE_ID,
@@ -13,6 +13,8 @@ from opentelemetry.semconv._incubating.attributes.gen_ai_attributes import (
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace.span import Span
 from opentelemetry.trace.status import Status, StatusCode
+from typing_extensions import override
+from wrapt import ObjectProxy
 
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.anthropic.event_models import (
     AnthropicUsage,
@@ -39,6 +41,11 @@ if TYPE_CHECKING:
         MessageStreamManager,
         ParsedMessageStreamEvent,
     )
+
+    _StreamProxyBase = ObjectProxy[Any]
+else:
+    # wrapt 1.x proxies are not subscriptable at runtime
+    _StreamProxyBase = ObjectProxy
 
 logger = get_default_logger(__name__)
 
@@ -332,10 +339,116 @@ class WrappedAsyncMessageStreamManager:
 
 
 def _end_unfinished_stream_span(span: Span, exc_val: BaseException | None) -> None:
-    """End a `messages.stream()` span whose stream was left before its last event."""
+    """End a stream span whose stream was left before its last event."""
     if not span.is_recording():
         return
     if exc_val is not None:
         record_span_error(span, exc_val)
     else:
         span.end()
+
+
+class InstrumentedStream(_StreamProxyBase):
+    """Proxy over the SDK's `Stream` that iterates through the instrumented events.
+
+    Keeps the rest of the `Stream` API (`with`, `close()`, `response`) working.
+    """
+
+    def __init__(self, stream: Any, span: Span, events: Generator[ParsedMessageStreamEvent]):
+        super().__init__(stream)
+        self._self_span: Span = span
+        self._self_events: Generator[ParsedMessageStreamEvent] = events
+
+    @override
+    def __iter__(self) -> Self:
+        return self
+
+    def __next__(self) -> ParsedMessageStreamEvent:
+        return next(self._self_events)
+
+    @override
+    def __enter__(self) -> Self:  # pyright: ignore[reportMissingSuperCall]
+        return self
+
+    @override
+    def __exit__(  # pyright: ignore[reportMissingSuperCall]
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        if exc_val is not None:
+            record_span_error(self._self_span, exc_val)
+        self.close()
+
+    def close(self) -> None:
+        self._self_events.close()
+        # A stream closed before its first event never started the generator.
+        _end_unfinished_stream_span(self._self_span, None)
+        self.__wrapped__.close()
+
+
+class InstrumentedAsyncStream(_StreamProxyBase):
+    """Async counterpart of `InstrumentedStream` for the SDK's `AsyncStream`."""
+
+    def __init__(self, stream: Any, span: Span, events: AsyncGenerator[ParsedMessageStreamEvent]):
+        super().__init__(stream)
+        self._self_span: Span = span
+        self._self_events: AsyncGenerator[ParsedMessageStreamEvent] = events
+
+    def __aiter__(self) -> Self:
+        return self
+
+    async def __anext__(self) -> ParsedMessageStreamEvent:
+        return await anext(self._self_events)
+
+    @override
+    async def __aenter__(self) -> Self:
+        return self
+
+    @override
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        if exc_val is not None:
+            record_span_error(self._self_span, exc_val)
+        await self.close()
+
+    async def close(self) -> None:
+        await self._self_events.aclose()
+        # A stream closed before its first event never started the generator.
+        _end_unfinished_stream_span(self._self_span, None)
+        await self.__wrapped__.close()
+
+    async def aclose(self) -> None:
+        # The wrapper used to return a bare async generator; keep its `aclose()`.
+        await self.close()
+
+
+def wrap_stream(
+    response: Any, span: Span, events: Generator[ParsedMessageStreamEvent] | None
+) -> InstrumentedStream | Generator[ParsedMessageStreamEvent] | None:
+    """Hand `events` back behind the SDK's `Stream` API when `response` is one."""
+    try:
+        from anthropic._streaming import Stream
+    except ImportError:
+        return events
+    if events is not None and isinstance(response, Stream):
+        return InstrumentedStream(response, span, events)
+    return events
+
+
+def wrap_async_stream(
+    response: Any, span: Span, events: AsyncGenerator[ParsedMessageStreamEvent] | None
+) -> InstrumentedAsyncStream | AsyncGenerator[ParsedMessageStreamEvent] | None:
+    """Hand `events` back behind the SDK's `AsyncStream` API when `response` is one."""
+    try:
+        from anthropic._streaming import AsyncStream
+    except ImportError:
+        return events
+    if events is not None and isinstance(response, AsyncStream):
+        return InstrumentedAsyncStream(response, span, events)
+    return events
