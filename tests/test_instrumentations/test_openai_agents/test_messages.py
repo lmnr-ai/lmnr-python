@@ -43,9 +43,10 @@ def test_usage_details_use_semconv_keys():
         {
             "input_tokens": 20,
             "output_tokens": 10,
-            "input_tokens_details": {"cached_tokens": 5},
+            "input_tokens_details": {"cached_tokens": 5, "cache_write_tokens": 7},
             "output_tokens_details": {"reasoning_tokens": 4},
         },
     )
     assert span.attributes["gen_ai.usage.cache_read.input_tokens"] == 5
+    assert span.attributes["gen_ai.usage.cache_write.input_tokens"] == 7
     assert span.attributes["gen_ai.usage.reasoning.output_tokens"] == 4

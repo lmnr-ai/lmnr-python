@@ -245,6 +245,7 @@ def _apply_usage(lmnr_span: LaminarSpan, usage: Any) -> None:
     if usage is None:
         return
     cached_input_tokens = 0
+    cache_write_tokens = None
     reasoning_output_tokens = 0
     input_tokens_details = None
     output_tokens_details = None
@@ -303,9 +304,9 @@ def _apply_usage(lmnr_span: LaminarSpan, usage: Any) -> None:
         )
 
     if input_tokens_details:
-        cached_input_tokens = cast(
-            int | None, to_dict(input_tokens_details).get("cached_tokens", 0)
-        )
+        input_details = to_dict(input_tokens_details)
+        cached_input_tokens = cast(int | None, input_details.get("cached_tokens", 0))
+        cache_write_tokens = cast(int | None, input_details.get("cache_write_tokens"))
     if output_tokens_details:
         reasoning_output_tokens = cast(
             int | None, to_dict(output_tokens_details).get("reasoning_tokens")
@@ -314,6 +315,8 @@ def _apply_usage(lmnr_span: LaminarSpan, usage: Any) -> None:
         lmnr_span.set_attribute(Attributes.INPUT_TOKEN_COUNT.value, input_tokens)
     if cached_input_tokens:
         lmnr_span.set_attribute("gen_ai.usage.cache_read.input_tokens", cached_input_tokens)
+    if cache_write_tokens is not None:
+        lmnr_span.set_attribute("gen_ai.usage.cache_write.input_tokens", cache_write_tokens)
     if output_tokens is not None:
         lmnr_span.set_attribute(Attributes.OUTPUT_TOKEN_COUNT.value, output_tokens)
     if reasoning_output_tokens:
