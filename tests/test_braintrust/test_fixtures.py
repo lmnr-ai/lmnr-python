@@ -312,6 +312,25 @@ def test_trace_ids() -> None:
             ("ValueError", ""),
         ),
         ("TypeError\n    at f (a.js:1:2)", ("TypeError", "")),
+        # A multi-line message and a note: the exception line isn't the last.
+        (
+            'Traceback (most recent call last):\n  File "a.py", line 1, in f\n'
+            + "ValueError: first line\nsecond\n",
+            ("ValueError", "first line\nsecond"),
+        ),
+        (
+            'Traceback (most recent call last):\n  File "a.py", line 1, in f\n'
+            + "ValueError\nnote\n",
+            ("ValueError", "note"),
+        ),
+        # A chained exception: the last traceback's exception.
+        (
+            'Traceback (most recent call last):\n  File "a.py", line 1, in f\n'
+            + "KeyError: 'k'\n\nThe above exception was the direct cause of the "
+            + "following exception:\n\nTraceback (most recent call last):\n"
+            + '  File "a.py", line 2, in g\nRuntimeError: outer\n',
+            ("RuntimeError", "outer"),
+        ),
         ({"code": 1}, ("Error", '{"code":1}')),
     ],
 )

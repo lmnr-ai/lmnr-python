@@ -451,13 +451,27 @@ def tool_attributes(
 # --- errors -------------------------------------------------------------------
 
 _EXCEPTION_LINE = re.compile(r"^([A-Za-z_][\w.]*)(?::\s?(.*))?$", re.DOTALL)
+_TRACEBACK_HEADER = "Traceback (most recent call last)"
+
+
+def _traceback_exception(lines: list[str]) -> list[str]:
+    """The exception lines of a Python traceback: after the last header (a
+    chained exception's traceback comes first), its first unindented line
+    after the indented frames is `Type: message` (or `Type`), and every line
+    after it is the rest of a multi-line message or an `add_note` note."""
+    start = max(i for i, line in enumerate(lines) if line.startswith(_TRACEBACK_HEADER))
+    for i in range(start + 1, len(lines)):
+        if not lines[i][:1].isspace():
+            return lines[i:]
+    return lines[-1:]
 
 
 def exception_attributes(error: Any) -> dict[str, AttributeValue]:
     """An `exception` event's attributes from a row's `error`.
 
-    Python's `@traced` records the formatted traceback, whose last line is
-    `Type: message`, or just `Type` for an exception without a message; JS
+    Python's `@traced` records the formatted traceback, which ends with the
+    exception: `Type: message` (or just `Type` for an exception without a
+    message), then the rest of a multi-line message and any notes. JS
     records the error's message, or its stack, which starts with
     `Type: message` (or `Type`) before its `at ...` frames. Anything else is
     the message.
@@ -468,11 +482,14 @@ def exception_attributes(error: Any) -> dict[str, AttributeValue]:
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines:
         return {"exception.type": "Error", "exception.message": ""}
-    if lines[0].startswith("Traceback (most recent call last)"):
-        head, is_stack = lines[-1].strip(), True
+    rest: list[str] = []
+    if lines[0].startswith(_TRACEBACK_HEADER):
+        head, *rest = _traceback_exception(lines)
+        is_stack = True
     else:
-        head = lines[0].strip()
+        head = lines[0]
         is_stack = len(lines) > 1 and lines[1].strip().startswith("at ")
+    head = head.strip()
     exc_type, message = "Error", head
     if match := _EXCEPTION_LINE.match(head):
         if match.group(2) is not None:
@@ -480,6 +497,7 @@ def exception_attributes(error: Any) -> dict[str, AttributeValue]:
         elif is_stack:
             # A bare type name is one only in a stack; alone it is a message.
             exc_type, message = match.group(1), ""
+    message = "\n".join([message, *rest]).strip()
     out: dict[str, AttributeValue] = {"exception.type": exc_type, "exception.message": message}
     if len(lines) > 1:
         out["exception.stacktrace"] = text
