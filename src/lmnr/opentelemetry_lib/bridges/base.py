@@ -8,8 +8,8 @@ what the source SDK's own backend receives. Each one is enabled through
 The contract assumes nothing about how a bridge hooks the source SDK.
 Langfuse is built on OpenTelemetry, so its bridge adds a span processor to
 Langfuse's tracer provider; a bridge for an SDK that isn't (LangSmith,
-Braintrust) can hook it at the network level and record spans with Laminar's
-tracer instead. Either way the spans reach Laminar through the
+Braintrust) taps what the SDK is about to upload, in process, and builds
+Laminar spans from it. Either way the spans reach Laminar through the
 `BridgeContext` passed to `install`. Only the attributes in the last section
 of `LaminarBridge` are specific to OpenTelemetry-based SDKs.
 """
@@ -30,6 +30,7 @@ class Bridge(str, Enum):
 
     LANGFUSE = "langfuse"
     LANGSMITH = "langsmith"
+    BRAINTRUST = "braintrust"
 
 
 @dataclass(frozen=True)
