@@ -331,6 +331,19 @@ def test_trace_ids() -> None:
             + '  File "a.py", line 2, in g\nRuntimeError: outer\n',
             ("RuntimeError", "outer"),
         ),
+        # An exception group (asyncio's `TaskGroup`): the group's own line.
+        (
+            "  + Exception Group Traceback (most recent call last):\n"
+            + '  |   File "a.py", line 1, in f\n'
+            + "  | ExceptionGroup: many (2 sub-exceptions)\n"
+            + "  | a note\n"
+            + "  +-+---------------- 1 ----------------\n"
+            + "    | ValueError: a\n"
+            + "    +---------------- 2 ----------------\n"
+            + "    | TypeError: b\n"
+            + "    +------------------------------------\n",
+            ("ExceptionGroup", "many (2 sub-exceptions)\na note"),
+        ),
         ({"code": 1}, ("Error", '{"code":1}')),
     ],
 )

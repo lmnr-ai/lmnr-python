@@ -451,18 +451,30 @@ def tool_attributes(
 # --- errors -------------------------------------------------------------------
 
 _EXCEPTION_LINE = re.compile(r"^([A-Za-z_][\w.]*)(?::\s?(.*))?$", re.DOTALL)
-_TRACEBACK_HEADER = "Traceback (most recent call last)"
+# A traceback's header, also an exception group's (`+ Exception Group
+# Traceback`, its lines prefixed with `|`).
+_TRACEBACK_HEADER = re.compile(r"^(\+ Exception Group )?Traceback \(most recent call last\)")
+_GROUP_LINE = re.compile(r"^\s*\| ?(.*)$")
 
 
 def _traceback_exception(lines: list[str]) -> list[str]:
     """The exception lines of a Python traceback: after the last header (a
     chained exception's traceback comes first), its first unindented line
     after the indented frames is `Type: message` (or `Type`), and every line
-    after it is the rest of a multi-line message or an `add_note` note."""
-    start = max(i for i, line in enumerate(lines) if line.startswith(_TRACEBACK_HEADER))
-    for i in range(start + 1, len(lines)):
-        if not lines[i][:1].isspace():
-            return lines[i:]
+    after it is the rest of a multi-line message or an `add_note` note. An
+    exception group's block is its `|` lines, before its sub-exceptions."""
+    start = max(i for i, line in enumerate(lines) if _TRACEBACK_HEADER.match(line.strip()))
+    block = lines[start + 1 :]
+    if lines[start].strip().startswith("+"):
+        group: list[str] = []
+        for line in block:
+            if (match := _GROUP_LINE.match(line)) is None:
+                break
+            group.append(match.group(1))
+        block = group
+    for i, line in enumerate(block):
+        if not line[:1].isspace():
+            return block[i:]
     return lines[-1:]
 
 
@@ -483,7 +495,7 @@ def exception_attributes(error: Any) -> dict[str, AttributeValue]:
     if not lines:
         return {"exception.type": "Error", "exception.message": ""}
     rest: list[str] = []
-    if lines[0].startswith(_TRACEBACK_HEADER):
+    if _TRACEBACK_HEADER.match(lines[0]):
         head, *rest = _traceback_exception(lines)
         is_stack = True
     else:
