@@ -22,7 +22,10 @@ from lmnr.opentelemetry_lib.bridges.braintrust.spans import (
     span_id_of,
     trace_id_of,
 )
-from lmnr.opentelemetry_lib.bridges.braintrust.translate import exception_attributes
+from lmnr.opentelemetry_lib.bridges.braintrust.translate import (
+    error_status_message,
+    exception_attributes,
+)
 from lmnr.opentelemetry_lib.bridges.shared.ids import fnv1a_64
 from lmnr.opentelemetry_lib.tracing.attributes import (
     ASSOCIATION_PROPERTIES,
@@ -303,12 +306,21 @@ def test_trace_ids() -> None:
         ("Error: boom\n    at f (a.js:1:2)", ("Error", "boom")),
         ("TypeError: x is not a function", ("TypeError", "x is not a function")),
         ("something broke", ("Error", "something broke")),
+        ("timeout", ("Error", "timeout")),
+        (
+            'Traceback (most recent call last):\n  File "a.py", line 1, in f\nValueError\n',
+            ("ValueError", ""),
+        ),
+        ("TypeError\n    at f (a.js:1:2)", ("TypeError", "")),
         ({"code": 1}, ("Error", '{"code":1}')),
     ],
 )
 def test_exception_attributes(error: Any, expected: tuple[str, str]) -> None:
     out = exception_attributes(error)
     assert (out["exception.type"], out["exception.message"]) == expected
+    assert error_status_message(error) == (
+        f"{expected[0]}: {expected[1]}" if expected[1] else expected[0]
+    )
 
 
 # --- rows from the JS SDK ------------------------------------------------------

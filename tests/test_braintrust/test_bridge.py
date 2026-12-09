@@ -395,6 +395,59 @@ def test_shutdown_during_a_flush_records_a_span_once(
     assert "braintrust.span.incomplete" not in attrs(span)
 
 
+def _row(span_id: str, **fields: Any) -> dict[str, Any]:
+    return {
+        "span_id": span_id,
+        "root_span_id": "b" * 32,
+        "log_id": "g",
+        "project_id": "p",
+        **fields,
+    }
+
+
+def test_rows_after_close_are_ignored(laminar: Laminar) -> None:
+    recorder = BraintrustSpanRecorder(laminar.processor, laminar.provider, bridge_version=None)
+    recorder.on_rows([_row("a" * 16, span_attributes={"name": "open"}, metrics={"start": 1.0})])
+    assert recorder.close() == 1
+    # A flush on Braintrust's thread between `close()` and the tap's removal.
+    recorder.on_rows(
+        [
+            _row("a" * 16, metrics={"end": 2.0}),
+            _row("c" * 16, span_attributes={"name": "late"}, metrics={"start": 3.0}),
+        ]
+    )
+    assert recorder.end_open_spans() == 0
+    (span,) = laminar.spans()
+    assert span.name == "open"
+    assert attrs(span)["braintrust.span.incomplete"] is True
+
+
+def test_an_evicted_span_is_not_started_again(
+    laminar: Laminar, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(spans_module, "MAX_OPEN_SPANS", 1)
+    recorder = BraintrustSpanRecorder(laminar.processor, laminar.provider, bridge_version=None)
+    parent, other, child = "a" * 16, "c" * 16, "d" * 16
+    recorder.on_rows(
+        [
+            _row(parent, span_attributes={"name": "parent"}, metrics={"start": 1.0}),
+            # Evicts `parent`.
+            _row(other, span_attributes={"name": "other"}, metrics={"start": 1.0}),
+            _row(
+                child,
+                span_parents=[parent],
+                span_attributes={"name": "child"},
+                metrics={"start": 1.0, "end": 2.0},
+            ),
+            _row(parent, metrics={"end": 3.0}),
+        ]
+    )
+    (span,) = laminar.spans()
+    assert span.name == "child"
+    assert attrs(span)[SPAN_PATH] == ("parent", "child")
+    assert parent_id(span) == int(parent, 16)
+
+
 def test_uninstall_restores_braintrust(laminar: Laminar, bt_logger: Any) -> None:
     originals = (_HTTPBackgroundLogger.log, _HTTPBackgroundLogger._unwrap_lazy_values)
     bridge = BraintrustBridge()

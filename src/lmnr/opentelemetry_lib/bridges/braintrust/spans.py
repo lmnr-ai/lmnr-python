@@ -83,8 +83,9 @@ _PROJECT_LOGS_ID = "g"
 
 # Open spans, and recently finished ones (for children that start after
 # their parent ended, and late rows for an emitted span). Both bounded: a
-# span whose end never comes is dropped when evicted. At shutdown and process
-# exit, the spans still open are emitted as incomplete.
+# span whose end never comes is dropped when evicted, and counts as finished
+# so its later rows are ignored. At shutdown and process exit, the spans still
+# open are emitted as incomplete.
 MAX_OPEN_SPANS = 10_000
 MAX_FINISHED_SPANS = 10_000
 # Laminar contexts captured where a span was logged, waiting for its rows.
@@ -201,6 +202,8 @@ class BraintrustSpanRecorder:
         # (incomplete, then complete). `_lock` alone guards the maps, which
         # `link_context` reads in the app's threads.
         self._rows_lock: threading.Lock = threading.Lock()
+        # Set by `close()`, under `_rows_lock`: rows after it are ignored.
+        self._closed: bool = False
         self._open: OrderedDict[str, _OpenSpan] = OrderedDict()
         self._finished: OrderedDict[str, _Node] = OrderedDict()
         self._contexts: OrderedDict[str, Context] = OrderedDict()
@@ -235,7 +238,7 @@ class BraintrustSpanRecorder:
         span_id = row.get("span_id")
         if not isinstance(span_id, str) or not span_id or not is_project_log(row):
             return
-        if row.get(_OBJECT_DELETE):
+        if row.get(_OBJECT_DELETE) or self._closed:
             return
         with self._lock:
             if span_id in self._finished:
@@ -248,7 +251,10 @@ class BraintrustSpanRecorder:
             with self._lock:
                 self._open[span_id] = open_span
                 if len(self._open) > MAX_OPEN_SPANS:
-                    _, evicted = self._open.popitem(last=False)
+                    evicted_id, evicted = self._open.popitem(last=False)
+                    # Its node stays, so a later row doesn't start it again
+                    # from that row alone and its children still find it.
+                    self._finish(evicted_id, evicted.node)
             if evicted is not None:
                 logger.debug("Braintrust bridge: dropped a span that never ended")
         if row.get(_IS_MERGE) is False:
@@ -350,6 +356,14 @@ class BraintrustSpanRecorder:
         which its end can't arrive. Latest first, so children end before
         their parents. Returns how many spans were emitted."""
         with self._rows_lock:
+            return self._end_open_spans()
+
+    def close(self) -> int:
+        """`end_open_spans`, then ignore every row after it, so a flush on
+        Braintrust's thread can't open a span that is never emitted. For
+        `uninstall`; at exit, Braintrust's own flush may still finish spans."""
+        with self._rows_lock:
+            self._closed = True
             return self._end_open_spans()
 
     def _end_open_spans(self) -> int:

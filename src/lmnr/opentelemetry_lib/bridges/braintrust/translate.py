@@ -457,8 +457,10 @@ def exception_attributes(error: Any) -> dict[str, AttributeValue]:
     """An `exception` event's attributes from a row's `error`.
 
     Python's `@traced` records the formatted traceback, whose last line is
-    `Type: message`; JS records the error's message, or its stack, which
-    starts with `Type: message`. Anything else is the message.
+    `Type: message`, or just `Type` for an exception without a message; JS
+    records the error's message, or its stack, which starts with
+    `Type: message` (or `Type`) before its `at ...` frames. Anything else is
+    the message.
     """
     if not isinstance(error, str):
         return {"exception.type": "Error", "exception.message": json_dumps(error)}
@@ -467,12 +469,17 @@ def exception_attributes(error: Any) -> dict[str, AttributeValue]:
     if not lines:
         return {"exception.type": "Error", "exception.message": ""}
     if lines[0].startswith("Traceback (most recent call last)"):
-        head = lines[-1].strip()
+        head, is_stack = lines[-1].strip(), True
     else:
         head = lines[0].strip()
+        is_stack = len(lines) > 1 and lines[1].strip().startswith("at ")
     exc_type, message = "Error", head
-    if (match := _EXCEPTION_LINE.match(head)) and match.group(2) is not None:
-        exc_type, message = match.group(1), match.group(2).strip()
+    if match := _EXCEPTION_LINE.match(head):
+        if match.group(2) is not None:
+            exc_type, message = match.group(1), match.group(2).strip()
+        elif is_stack:
+            # A bare type name is one only in a stack; alone it is a message.
+            exc_type, message = match.group(1), ""
     out: dict[str, AttributeValue] = {"exception.type": exc_type, "exception.message": message}
     if len(lines) > 1:
         out["exception.stacktrace"] = text
@@ -481,4 +488,6 @@ def exception_attributes(error: Any) -> dict[str, AttributeValue]:
 
 def error_status_message(error: Any) -> str:
     attributes = exception_attributes(error)
+    if not attributes["exception.message"]:
+        return str(attributes["exception.type"])
     return f"{attributes['exception.type']}: {attributes['exception.message']}"
