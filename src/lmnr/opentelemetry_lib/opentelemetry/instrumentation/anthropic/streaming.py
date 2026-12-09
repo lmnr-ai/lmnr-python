@@ -172,9 +172,15 @@ def _handle_streaming_response(
 
 
 def _finish_stream(
-    span: Span, complete_response: CompleteResponse, record_raw_response: bool
+    span: Span,
+    complete_response: CompleteResponse,
+    record_raw_response: bool,
+    error: BaseException | None = None,
 ) -> None:
-    """Set what was accumulated so far and end the span (no-op if already ended)."""
+    """Set what was accumulated so far and end the span (no-op if already ended).
+
+    With `error`, the span ends as failed, keeping the partial response.
+    """
     if not span.is_recording():
         return
     set_span_attribute(span, GEN_AI_RESPONSE_ID, complete_response.get("id"))
@@ -200,7 +206,9 @@ def _finish_stream(
 
     _handle_streaming_response(span, complete_response, record_raw_response)
 
-    if span.is_recording():
+    if error is not None:
+        record_span_error(span, error)
+    elif span.is_recording():
         span.set_status(Status(StatusCode.OK))
         span.end()
 
@@ -215,15 +223,16 @@ def build_from_streaming_response(
 ) -> Generator[ParsedMessageStreamEvent]:
     complete_response = _new_complete_response()
 
+    error: BaseException | None = None
     try:
         for item in response:
             _process_response_item(item, complete_response)
             yield item
     except Exception as e:
-        record_span_error(span, e)
+        error = e
         raise
     finally:
-        _finish_stream(span, complete_response, record_raw_response)
+        _finish_stream(span, complete_response, record_raw_response, error)
 
 
 @dont_throw
@@ -235,15 +244,16 @@ async def abuild_from_streaming_response(
     record_raw_response: bool = False,
 ) -> AsyncGenerator[ParsedMessageStreamEvent]:
     complete_response = _new_complete_response()
+    error: BaseException | None = None
     try:
         async for item in response:
             _process_response_item(item, complete_response)
             yield item
     except Exception as e:
-        record_span_error(span, e)
+        error = e
         raise
     finally:
-        _finish_stream(span, complete_response, record_raw_response)
+        _finish_stream(span, complete_response, record_raw_response, error)
 
 
 class WrappedMessageStreamManager:
@@ -378,7 +388,14 @@ class InstrumentedStream(_StreamProxyBase):
         exc_tb: TracebackType | None,
     ) -> None:
         if exc_val is not None:
-            record_span_error(self._self_span, exc_val)
+            # Raise it inside the recording generator so the span keeps what was
+            # received so far; ending the span first would drop that.
+            try:
+                _ = self._self_events.throw(exc_val)
+            except BaseException as raised:
+                if raised is not exc_val:
+                    raise
+            _end_unfinished_stream_span(self._self_span, exc_val)
         self.close()
 
     def close(self) -> None:
@@ -414,7 +431,14 @@ class InstrumentedAsyncStream(_StreamProxyBase):
         exc_tb: TracebackType | None,
     ) -> None:
         if exc_val is not None:
-            record_span_error(self._self_span, exc_val)
+            # Raise it inside the recording generator so the span keeps what was
+            # received so far; ending the span first would drop that.
+            try:
+                _ = await self._self_events.athrow(exc_val)
+            except BaseException as raised:
+                if raised is not exc_val:
+                    raise
+            _end_unfinished_stream_span(self._self_span, exc_val)
         await self.close()
 
     async def close(self) -> None:
