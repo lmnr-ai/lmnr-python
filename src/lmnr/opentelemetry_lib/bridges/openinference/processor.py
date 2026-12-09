@@ -37,7 +37,10 @@ class OpenInferenceBridgeSpanProcessor(SpanProcessor):
         self.lmnr_span_processor: SpanProcessor = lmnr_span_processor
         self._bridge_version: str | None = bridge_version
         self._lock: Lock = Lock()
-        self._added: dict[int, dict[str, AttributeValue]] = {}
+        # Spans Laminar's `on_start` ran for, until their copy is forwarded:
+        # the span and Laminar's stamps for it. Keeping the span lets
+        # `forward_ended` catch the ones whose `on_end` never reached us.
+        self._open: dict[int, tuple[ReadableSpan, dict[str, AttributeValue]]] = {}
 
     @override
     def on_start(self, span: Span, parent_context: Context | None = None) -> None:
@@ -45,18 +48,38 @@ class OpenInferenceBridgeSpanProcessor(SpanProcessor):
             shadow = ShadowSpan(span)
             self.lmnr_span_processor.on_start(cast(Span, cast(object, shadow)), parent_context)
             with self._lock:
-                self._added[span.get_span_context().span_id] = shadow.added
+                self._open[span.get_span_context().span_id] = (span, shadow.added)
         except Exception:
             logger.debug("openinference bridge failed to start a span", exc_info=True)
 
     @override
     def on_end(self, span: ReadableSpan) -> None:
+        with self._lock:
+            entry = self._open.pop(span.context.span_id, None) if span.context else None
+        # Started before the bridge was attached: Laminar has no path for it.
+        if entry is not None:
+            self._forward(span, entry[1])
+
+    def forward_ended(self) -> None:
+        """Forward the copies of spans that ended while the bridge processor
+        was off their provider. Arize's `add_span_processor` empties the
+        provider's processor list in place when it replaces its default
+        exporter; a span open at that moment keeps that list, so its `on_end`
+        reaches us only if the bridge re-attached before it ended. Called on
+        re-attach, flush, shutdown and uninstall."""
+        with self._lock:
+            ended = [
+                (span_id, entry)
+                for span_id, entry in self._open.items()
+                if entry[0].end_time is not None
+            ]
+            for span_id, _ in ended:
+                del self._open[span_id]
+        for _, (span, added) in ended:
+            self._forward(span, added)
+
+    def _forward(self, span: ReadableSpan, added: dict[str, AttributeValue]) -> None:
         try:
-            with self._lock:
-                added = self._added.pop(span.context.span_id, None) if span.context else None
-            # Started before the bridge was attached: Laminar has no path for it.
-            if added is None:
-                return
             attributes: dict[str, AttributeValue] = {**(span.attributes or {}), **added}
             for key, value in translate_attributes(dict(span.attributes or {})).items():
                 if value is None:
@@ -76,14 +99,15 @@ class OpenInferenceBridgeSpanProcessor(SpanProcessor):
     @override
     def shutdown(self) -> None:
         # Laminar's processor is Laminar's to shut down (`Laminar.shutdown`).
-        # Arize's and Phoenix's providers shut every processor down when they
-        # replace their default exporter, which must not reach Laminar's.
-        return None
+        # Arize's provider shuts every processor down when it replaces its
+        # default exporter, which must not reach Laminar's.
+        self.forward_ended()
 
     @override
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         # The copies wait in Laminar's batch; `tracer_provider.force_flush()`
         # flushes them too.
+        self.forward_ended()
         try:
             return self.lmnr_span_processor.force_flush(timeout_millis)
         except Exception:

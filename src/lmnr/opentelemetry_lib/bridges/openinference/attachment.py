@@ -10,9 +10,10 @@ span starts, makes sure the bridge processor is on the multi span processor of
 the SDK tracer underneath. That covers the global provider and explicitly
 passed ones alike, whenever they were created.
 
-The check runs on every span, so it heals: Arize's and Phoenix's providers
-drop every processor (ours included) when `add_span_processor` replaces their
-default exporter, and the next openinference span puts ours back.
+The check runs on every span, so it heals: Arize's provider drops every
+processor (ours included) when `add_span_processor` replaces its default
+exporter, and the next openinference span puts ours back. Spans that ended in
+between are forwarded then (`OpenInferenceBridgeSpanProcessor.forward_ended`).
 """
 
 from __future__ import annotations
@@ -23,9 +24,12 @@ from collections.abc import Callable
 from threading import Lock
 from typing import Any
 
-from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import ProxyTracer
 
+from lmnr.opentelemetry_lib.bridges.openinference.processor import (
+    OpenInferenceBridgeSpanProcessor,
+)
 from lmnr.opentelemetry_lib.bridges.shared.spans import remove_from_multi_span_processor
 from lmnr.sdk.log import get_default_logger
 
@@ -49,8 +53,10 @@ class OITracerAttachment:
     """Owns the `OITracer` patch and the multi span processors the bridge
     processor was added to, so `uninstall` undoes exactly that."""
 
-    def __init__(self, processor: SpanProcessor, laminar_provider: TracerProvider) -> None:
-        self.processor: SpanProcessor = processor
+    def __init__(
+        self, processor: OpenInferenceBridgeSpanProcessor, laminar_provider: TracerProvider
+    ) -> None:
+        self.processor: OpenInferenceBridgeSpanProcessor = processor
         # Never attach to Laminar's own provider (an instrumentor given it).
         self._laminar_active: Any = getattr(laminar_provider, "_active_span_processor", None)
         self._lock: Lock = Lock()
@@ -80,6 +86,9 @@ class OITracerAttachment:
                 _ = add(self.processor)
                 self._attached.add(active)
             logger.debug("openinference bridge attached to %r", active)
+            # A re-attach after Arize's wipe: spans that ended while we were
+            # off the provider never reached `on_end`.
+            self.processor.forward_ended()
         except Exception:
             logger.debug("openinference bridge failed to attach", exc_info=True)
 
@@ -123,6 +132,7 @@ class OITracerAttachment:
         self._oitracer = None
 
     def detach_all(self) -> None:
+        self.processor.forward_ended()
         with self._lock:
             attached = list(self._attached)
             self._attached = weakref.WeakSet()

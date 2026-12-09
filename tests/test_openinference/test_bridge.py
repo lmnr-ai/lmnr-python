@@ -177,6 +177,53 @@ def test_reattaches_after_arize_replaces_its_default_processor(
     assert [s["name"] for s in source_export.spans] == ["after"]
 
 
+def _arize_provider_with_span_across_wipe(
+    bridge: OpenInferenceBridge, laminar: Laminar, source_export: RecordingExporter
+):
+    """A span that starts on Arize's provider, then ends after Arize's
+    `add_span_processor` emptied the processor list it holds."""
+    arize_otel = pytest.importorskip("arize.otel")
+    provider = arize_otel.TracerProvider(
+        space_id="space", api_key="key", endpoint="http://127.0.0.1:1", verbose=False
+    )
+    tracer = provider.get_tracer("app")
+    assert bridge.install(laminar.context)
+
+    span = tracer.start_span("across-wipe", openinference_span_kind="chain")
+    provider.add_span_processor(SimpleSpanProcessor(source_export))
+    span.end()
+    return provider, tracer
+
+
+def test_forwards_a_span_that_ended_during_arize_wipe_on_reattach(
+    bridge: OpenInferenceBridge, laminar: Laminar, source_export: RecordingExporter
+):
+    _, tracer = _arize_provider_with_span_across_wipe(bridge, laminar, source_export)
+    assert laminar.spans() == {}
+
+    # The next openinference span re-attaches the bridge processor.
+    with tracer.start_as_current_span("next", openinference_span_kind="chain"):
+        pass
+
+    spans = laminar.spans()
+    assert set(spans) == {"across-wipe", "next"}
+    attributes = spans["across-wipe"].attributes or {}
+    assert attributes[SPAN_BRIDGE_NAME] == "openinference"
+    assert list(attributes[SPAN_PATH]) == ["across-wipe"]  # pyright: ignore[reportArgumentType]
+
+
+def test_forwards_a_span_that_ended_during_arize_wipe_on_flush_and_uninstall(
+    bridge: OpenInferenceBridge, laminar: Laminar, source_export: RecordingExporter
+):
+    provider, _ = _arize_provider_with_span_across_wipe(bridge, laminar, source_export)
+    # The provider no longer lists the bridge processor, so its own flush
+    # can't reach it; Laminar's shutdown (bridge uninstall) still does.
+    provider.force_flush()
+    assert laminar.spans() == {}
+    bridge.uninstall()
+    assert set(laminar.spans()) == {"across-wipe"}
+
+
 def test_arize_register(bridge: OpenInferenceBridge, laminar: Laminar):
     arize_otel = pytest.importorskip("arize.otel")
     recorder = RecordingExporter()
