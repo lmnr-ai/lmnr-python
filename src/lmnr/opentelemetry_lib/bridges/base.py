@@ -1,8 +1,8 @@
 """The shape every bridge implements.
 
 A bridge sends what a third-party tracing SDK (the source SDK: Langfuse,
-LangSmith, Braintrust, ...) records to Laminar as well, without changing
-what the source SDK's own backend receives. Each one is enabled through
+LangSmith, Braintrust, openinference, ...) records to Laminar as well,
+without changing what the source SDK's own backend receives. Each one is enabled through
 `Laminar.initialize(bridges=[...])`.
 
 The contract assumes nothing about how a bridge hooks the source SDK.
@@ -31,6 +31,7 @@ class Bridge(str, Enum):
     LANGFUSE = "langfuse"
     LANGSMITH = "langsmith"
     BRAINTRUST = "braintrust"
+    OPENINFERENCE = "openinference"
 
 
 @dataclass(frozen=True)
