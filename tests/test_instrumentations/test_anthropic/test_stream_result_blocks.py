@@ -1,6 +1,6 @@
 import json
 from types import SimpleNamespace as NS
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from anthropic.types import RawContentBlockStartEvent
@@ -40,7 +40,8 @@ def test_stream_whole_blocks_are_recorded(block: dict[str, Any]):
         {"type": "content_block_start", "index": 0, "content_block": block}
     )
 
-    list(build_from_streaming_response(span, iter([start]), None, {}))
+    stream = build_from_streaming_response(cast(Any, span), iter([start]), None, {})
+    list(cast(Any, stream))
 
     output = json.loads(attributes["gen_ai.output.messages"])
     assert output[0]["content"] == [block]
