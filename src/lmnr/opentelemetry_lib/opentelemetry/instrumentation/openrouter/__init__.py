@@ -43,6 +43,7 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.utils import (
     safe_start_span,
     to_dict,
 )
+from lmnr.opentelemetry_lib.tracing.context import get_event_attributes_from_context
 from lmnr.sdk.types import LaminarSpanType
 from openrouter.utils.eventstreaming import EventStream, EventStreamAsync
 
@@ -105,6 +106,18 @@ def _set_response_attributes(span: Span, kind: str, response: dict[str, Any] | N
         if error:
             span.set_attribute("error.type", response["status"])
             span.set_status(Status(StatusCode.ERROR, error))
+    elif kind == "chat" and response.get("error"):
+        _record_chunk_error(span, response["error"])
+
+
+def _record_chunk_error(span: Span, error: dict[str, Any]):
+    message = str(error.get("message") or "OpenRouter stream error")
+    metadata = cast(dict[str, Any], error.get("metadata") or {})
+    error_type = str(metadata.get("error_type") or error.get("code") or "error")
+    span.set_attribute("error.type", error_type)
+    # Laminar marks a span as failed by its `exception` event, not by its status.
+    span.record_exception(Exception(message), attributes=get_event_attributes_from_context())
+    span.set_status(Status(StatusCode.ERROR, message))
 
 
 def _record_error(span: Span, error: Exception):
