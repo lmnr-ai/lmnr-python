@@ -17,6 +17,7 @@ from lmnr.opentelemetry_lib.bridges.langfuse.processor import (
     LangfuseBridgeSpanProcessor,
     langfuse_would_export,
 )
+from lmnr.opentelemetry_lib.bridges.shared.spans import remove_from_multi_span_processor
 from lmnr.sdk.log import get_default_logger
 
 logger = get_default_logger(__name__)
@@ -24,36 +25,17 @@ logger = get_default_logger(__name__)
 
 def remove_span_processor(provider: TracerProvider, processor: SpanProcessor) -> bool:
     """Remove `processor` from `provider`. The SDK has no public API for
-    this, so it walks the private `_span_processors` tuple under its lock.
-    Every branch logs at debug level, since each one depends on OTel SDK
-    internals that may change."""
+    this; see `remove_from_multi_span_processor`."""
     active: SynchronousMultiSpanProcessor | None = getattr(provider, "_active_span_processor", None)
     if active is None:
         logger.debug(
             "Not removing the bridge processor: %r has no _active_span_processor", provider
         )
         return False
-    lock: Lock | None = getattr(active, "_lock", None)
-    current: tuple[SpanProcessor, ...] | None = getattr(active, "_span_processors", None)
-    if current is None:
-        logger.debug("Not removing the bridge processor: %r has no _span_processors", type(active))
-        return False
-    try:
-        filtered = tuple(p for p in current if p is not processor)
-        if len(filtered) == len(current):
-            logger.debug("Not removing the bridge processor: it is not on %r", provider)
-            return False
-        if lock is not None:
-            with lock:
-                active._span_processors = filtered
-        else:
-            logger.debug("Removing the bridge processor from %r without a lock", provider)
-            active._span_processors = filtered
-    except Exception:
-        logger.debug("Could not remove the bridge processor from %r", provider, exc_info=True)
-        return False
-    logger.debug("Removed the bridge processor from %r", provider)
-    return True
+    removed = remove_from_multi_span_processor(active, processor)
+    if removed:
+        logger.debug("Removed the bridge processor from %r", provider)
+    return removed
 
 
 class ProviderAttachment:

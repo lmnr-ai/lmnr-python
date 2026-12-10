@@ -11,15 +11,21 @@ from lmnr.opentelemetry_lib.bridges.base import Bridge, BridgeContext, LaminarBr
 from lmnr.opentelemetry_lib.bridges.braintrust import BraintrustBridge
 from lmnr.opentelemetry_lib.bridges.langfuse import LangfuseBridge
 from lmnr.opentelemetry_lib.bridges.langsmith import LangSmithBridge
+from lmnr.opentelemetry_lib.bridges.openinference import OpenInferenceBridge
 from lmnr.opentelemetry_lib.tracing.instruments import Instruments
 from lmnr.sdk.log import get_default_logger
 
 logger = get_default_logger(__name__)
 
+_OPENINFERENCE = OpenInferenceBridge()
+
+# An alias maps to the same object, so `resolve_bridges` dedupes it.
 _BRIDGES: dict[Bridge, LaminarBridge] = {
     Bridge.LANGFUSE: LangfuseBridge(),
     Bridge.LANGSMITH: LangSmithBridge(),
     Bridge.BRAINTRUST: BraintrustBridge(),
+    Bridge.OPENINFERENCE: _OPENINFERENCE,
+    Bridge.ARIZE: _OPENINFERENCE,
 }
 
 

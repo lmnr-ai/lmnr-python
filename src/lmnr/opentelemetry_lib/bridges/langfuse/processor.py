@@ -58,6 +58,17 @@ from lmnr.opentelemetry_lib.bridges.langfuse.attributes import (
     LF_TRACE_SESSION_ID,
     LF_TRACE_TAGS,
     LF_TRACE_USER_ID,
+)
+from lmnr.opentelemetry_lib.bridges.shared.attributes import (
+    GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS,
+    GEN_AI_USAGE_COST,
+    GEN_AI_USAGE_INPUT_COST,
+    GEN_AI_USAGE_OUTPUT_COST,
+    LLM_USAGE_TOTAL_TOKENS,
+    model_parameter_attributes,
+)
+from lmnr.opentelemetry_lib.bridges.shared.messages import normalize_messages
+from lmnr.opentelemetry_lib.bridges.shared.openinference import (
     OI_INPUT_VALUE,
     OI_LLM_INPUT_MESSAGES,
     OI_LLM_INVOCATION_PARAMETERS,
@@ -71,16 +82,12 @@ from lmnr.opentelemetry_lib.bridges.langfuse.attributes import (
     OI_TOKEN_COMPLETION,
     OI_TOKEN_PROMPT,
     OI_TOKEN_TOTAL,
+    oi_collect_indexed,
+    oi_message_to_genai,
+    oi_tool_to_genai,
+    parse_json,
 )
-from lmnr.opentelemetry_lib.bridges.shared.attributes import (
-    GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS,
-    GEN_AI_USAGE_COST,
-    GEN_AI_USAGE_INPUT_COST,
-    GEN_AI_USAGE_OUTPUT_COST,
-    LLM_USAGE_TOTAL_TOKENS,
-    model_parameter_attributes,
-)
-from lmnr.opentelemetry_lib.bridges.shared.messages import normalize_messages
+from lmnr.opentelemetry_lib.bridges.shared.spans import ShadowSpan, copy_span
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.shared.langsmith_metadata import (
     LS_PROVIDER_ALIASES,
 )
@@ -102,10 +109,6 @@ from .translate import (
     genai_output_from_langfuse,
     is_langfuse_span,
     is_openinference_span,
-    oi_collect_indexed,
-    oi_message_to_genai,
-    oi_tool_to_genai,
-    parse_json,
     split_messages_and_tool_defs_langchain,
     usage_attributes,
 )
@@ -491,31 +494,6 @@ def error_event(span: ReadableSpan) -> Event | None:
     )
 
 
-class _ShadowSpan:
-    """Stands in for a live span in Laminar's `on_start`.
-
-    Reads go to the real span with the shadow's own writes on top; writes stay
-    in `added`, so the real span (which Langfuse exports) is never touched.
-    """
-
-    def __init__(self, span: Span) -> None:
-        self._span: Span = span
-        self.added: dict[str, AttributeValue] = {}
-
-    @property
-    def attributes(self) -> dict[str, AttributeValue]:
-        return {**(self._span.attributes or {}), **self.added}
-
-    def set_attribute(self, key: str, value: AttributeValue) -> None:
-        self.added[key] = value
-
-    def set_attributes(self, attributes: dict[str, AttributeValue]) -> None:
-        self.added.update(attributes)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._span, name)
-
-
 class LangfuseBridgeSpanProcessor(SpanProcessor):
     """Feeds Laminar's span processor a translated copy of every span that
     ends on a Langfuse-owned provider and that Langfuse itself exports.
@@ -541,7 +519,7 @@ class LangfuseBridgeSpanProcessor(SpanProcessor):
     @override
     def on_start(self, span: Span, parent_context: Context | None = None) -> None:
         try:
-            shadow = _ShadowSpan(span)
+            shadow = ShadowSpan(span)
             self.lmnr_span_processor.on_start(cast(Span, cast(object, shadow)), parent_context)
             span_context = span.get_span_context()
             with self._lock:
@@ -579,22 +557,7 @@ class LangfuseBridgeSpanProcessor(SpanProcessor):
             events = list(span.events)
             if forward and (event := error_event(span)) is not None:
                 events.append(event)
-            self.lmnr_span_processor.on_end(
-                ReadableSpan(
-                    name=span.name,
-                    context=span.context,
-                    parent=span.parent,
-                    resource=span.resource,
-                    attributes=attributes,
-                    events=events,
-                    links=span.links,
-                    kind=span.kind,
-                    status=span.status,
-                    start_time=span.start_time,
-                    end_time=span.end_time,
-                    instrumentation_scope=span.instrumentation_scope,
-                )
-            )
+            self.lmnr_span_processor.on_end(copy_span(span, attributes, events))
         except Exception:
             logger.debug("Langfuse bridge failed to forward a span", exc_info=True)
 
