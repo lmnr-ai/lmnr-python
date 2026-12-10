@@ -237,6 +237,7 @@ class _AggregatedChatCompletion(TypedDict):
     model: str | None
     usage: dict[str, Any] | None  # taken as-is from the last chunk carrying it
     choices: list[_AggregatedChoice]
+    error: NotRequired[dict[str, Any]]  # only when the stream failed mid-way
 
 
 def aggregate_chat_chunks(chunks: list[dict[str, Any]]) -> dict[str, Any]:
@@ -254,6 +255,9 @@ def aggregate_chat_chunks(chunks: list[dict[str, Any]]) -> dict[str, Any]:
         result["model"] = result["model"] or chunk.get("model")
         if chunk.get("usage"):
             result["usage"] = chunk["usage"]
+        # A provider failure after the HTTP 200 arrives as a chunk, not a raise.
+        if chunk.get("error"):
+            result["error"] = chunk["error"]
 
         for choice in cast(list[dict[str, Any]], chunk.get("choices") or []):
             index = choice.get("index") or 0

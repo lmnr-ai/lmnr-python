@@ -2,6 +2,7 @@ import json
 import os
 from typing import Any, cast
 
+import httpx
 import pytest
 from openrouter import OpenRouter
 from opentelemetry.sdk.trace import ReadableSpan
@@ -420,6 +421,48 @@ def test_openrouter_chat_error(span_exporter: InMemorySpanExporter):
     assert span.status.status_code == StatusCode.ERROR
     assert attributes["error.type"]
     assert attributes["gen_ai.request.model"] == "openai/this-model-does-not-exist"
+
+
+@pytest.mark.parametrize("trace_content", ["true", "false"])
+def test_openrouter_chat_stream_error_chunk(
+    span_exporter: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+    trace_content: str,
+):
+    monkeypatch.setenv("LMNR_TRACE_CONTENT", trace_content)
+    base = {"id": "gen-1", "object": "chat.completion.chunk", "created": 1, "model": MODEL}
+    chunks = [
+        {**base, "choices": [{"index": 0, "delta": {"content": "Par"}, "finish_reason": None}]},
+        {
+            **base,
+            "error": {"code": 502, "message": "Provider disconnected unexpectedly"},
+            "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}],
+        },
+    ]
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=body.encode()
+        )
+    )
+    client = OpenRouter(api_key="test-key", client=httpx.Client(transport=transport))
+
+    stream = client.chat.send(
+        model=MODEL, messages=[{"role": "user", "content": "Hi"}], stream=True
+    )
+    assert len(list(stream)) == 2
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    span = spans[0]
+    assert span.status.status_code == StatusCode.ERROR
+    assert span.status.description == "Provider disconnected unexpectedly"
+    assert (span.attributes or {})["error.type"] == "502"
+    events = [event for event in span.events if event.name == "exception"]
+    assert len(events) == 1
+    assert (events[0].attributes or {})["exception.message"] == (
+        "Provider disconnected unexpectedly"
+    )
 
 
 def test_aggregate_chat_chunks_keeps_reasoning():
