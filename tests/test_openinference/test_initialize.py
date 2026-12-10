@@ -8,7 +8,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from lmnr.opentelemetry_lib.bridges import uninstall_bridges
+from lmnr.opentelemetry_lib.bridges import (
+    get_bridge,
+    resolve_bridges,
+    uninstall_bridges,
+)
+from lmnr.opentelemetry_lib.bridges.base import Bridge
 from lmnr.opentelemetry_lib.bridges.openinference import OpenInferenceBridge
 from lmnr.opentelemetry_lib.tracing import context as laminar_context
 from lmnr.opentelemetry_lib.tracing.context import set_inherit_global_context
@@ -53,3 +58,19 @@ def test_bridge_blocks_conflicts_and_keeps_laminar_off_the_global_provider(
     assert oi.OITracer.start_span is not original
     uninstall_bridges()
     assert oi.OITracer.start_span is original
+
+
+def test_arize_is_an_alias_of_openinference():
+    assert resolve_bridges(["arize"]) == [get_bridge(Bridge.OPENINFERENCE)]
+    assert resolve_bridges([Bridge.ARIZE, "openinference"]) == [get_bridge(Bridge.OPENINFERENCE)]
+
+
+def test_initialize_with_the_arize_alias(init_tracing: MagicMock):
+    original = oi.OITracer.start_span
+
+    Laminar.initialize(project_api_key="test", bridges=["arize"])
+
+    kwargs = init_tracing.call_args.kwargs
+    assert OpenInferenceBridge.conflicting_instruments <= kwargs["block_instruments"]
+    assert kwargs["set_global_tracer_provider"] is False
+    assert oi.OITracer.start_span is not original

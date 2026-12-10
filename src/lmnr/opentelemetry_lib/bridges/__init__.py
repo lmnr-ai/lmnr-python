@@ -17,11 +17,15 @@ from lmnr.sdk.log import get_default_logger
 
 logger = get_default_logger(__name__)
 
+_OPENINFERENCE = OpenInferenceBridge()
+
+# An alias maps to the same object, so `resolve_bridges` dedupes it.
 _BRIDGES: dict[Bridge, LaminarBridge] = {
     Bridge.LANGFUSE: LangfuseBridge(),
     Bridge.LANGSMITH: LangSmithBridge(),
     Bridge.BRAINTRUST: BraintrustBridge(),
-    Bridge.OPENINFERENCE: OpenInferenceBridge(),
+    Bridge.OPENINFERENCE: _OPENINFERENCE,
+    Bridge.ARIZE: _OPENINFERENCE,
 }
 
 

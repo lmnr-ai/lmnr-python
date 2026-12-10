@@ -32,6 +32,10 @@ class Bridge(str, Enum):
     LANGSMITH = "langsmith"
     BRAINTRUST = "braintrust"
     OPENINFERENCE = "openinference"
+    #: Alias of `OPENINFERENCE`: Arize AX and Arize Phoenix trace through
+    #: openinference, so both names enable the same bridge, and its spans are
+    #: stamped `openinference`.
+    ARIZE = "arize"
 
 
 @dataclass(frozen=True)
