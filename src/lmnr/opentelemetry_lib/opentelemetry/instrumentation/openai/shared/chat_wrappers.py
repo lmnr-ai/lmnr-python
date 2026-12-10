@@ -478,11 +478,16 @@ class ChatStream(_ChatStreamBase):
     @dont_throw
     def _process_item(self, item: Any):
         self._span.add_event(name="llm.content.completion.chunk")
-        self._complete_response["id"] = getattr(item, "id", "")
-        self._complete_response["service_tier"] = getattr(item, "service_tier", "")
-        self._complete_response["created"] = getattr(item, "created", 0)
-        self._complete_response["system_fingerprint"] = getattr(item, "system_fingerprint", None)
-        self._complete_response["moderation"] = getattr(item, "moderation", None)
+        if item_id := getattr(item, "id", None):
+            self._complete_response["id"] = item_id
+        if service_tier := getattr(item, "service_tier", None):
+            self._complete_response["service_tier"] = service_tier
+        if created := getattr(item, "created", None):
+            self._complete_response["created"] = created
+        if system_fingerprint := getattr(item, "system_fingerprint", None):
+            self._complete_response["system_fingerprint"] = system_fingerprint
+        if (moderation := getattr(item, "moderation", None)) is not None:
+            self._complete_response["moderation"] = moderation
 
         _accumulate_stream_items(item, self._complete_response)
 
@@ -637,11 +642,14 @@ def _accumulate_stream_items(
     if is_openai_v1():
         item = model_as_dict(item)
 
-    complete_response["model"] = item.get("model") or ""
-    complete_response["id"] = item.get("id") or ""
-    complete_response["service_tier"] = item.get("service_tier")
+    if item.get("model"):
+        complete_response["model"] = item["model"]
+    if item.get("id"):
+        complete_response["id"] = item["id"]
+    if item.get("service_tier"):
+        complete_response["service_tier"] = item["service_tier"]
     if item.get("created"):
-        complete_response["created"] = item.get("created")
+        complete_response["created"] = item["created"]
     if "object" not in complete_response:
         complete_response["object"] = "chat.completion"
 
@@ -674,6 +682,20 @@ def _accumulate_stream_items(
 
         if delta and delta.get("content"):  # pyright: ignore[reportUnknownMemberType]
             complete_choice["message"]["content"] += delta.get("content")  # pyright: ignore[reportUnknownMemberType]
+
+        if delta:
+            reasoning = next(
+                (
+                    val
+                    for key in ("reasoning_content", "reasoning", "thinking")
+                    if isinstance((val := delta.get(key)), str) and val  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                ),
+                None,
+            )
+            if reasoning:
+                complete_choice["message"]["reasoning_content"] = (
+                    complete_choice["message"].get("reasoning_content", "") + reasoning  # pyright: ignore[reportUnknownMemberType]
+                )
 
         if delta and delta.get("role"):  # pyright: ignore[reportUnknownMemberType]
             complete_choice["message"]["role"] = delta.get("role")  # pyright: ignore[reportUnknownMemberType]
