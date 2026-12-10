@@ -5,7 +5,7 @@ import httpx
 from packaging import version
 from typing_extensions import TypedDict
 
-__version__ = "0.9.5"
+__version__ = "0.9.6"
 PYTHON_VERSION = f"{sys.version_info.major}.{sys.version_info.minor}"
 
 
