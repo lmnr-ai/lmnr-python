@@ -28,7 +28,8 @@ from lmnr.sdk.log import get_default_logger
 # `anthropic` may be missing or older than these names, so only annotation uses
 # are imported here; constructors are imported lazily where they are called.
 if TYPE_CHECKING:
-    from anthropic.types import Message, RawMessageStreamEvent
+    from anthropic.types import ContentBlock, Message, RawMessageStreamEvent
+    from anthropic.types.beta import BetaMessage, BetaRawMessageStreamEvent
 
 logger = get_default_logger(__name__)
 
@@ -36,10 +37,10 @@ logger = get_default_logger(__name__)
 class AnthropicRolloutWrapper:
     """Serves cached Anthropic responses on a debug run; runs live otherwise."""
 
-    def cached_response_to_anthropic(self, cached_span: dict[str, Any]) -> Message | None:
+    def cached_response_to_anthropic(
+        self, cached_span: dict[str, Any]
+    ) -> Message | BetaMessage | None:
         """Convert cached span envelope to Anthropic Message response."""
-        from anthropic.types import Message, Usage
-
         envelope_type = cached_span.get("type")
         if envelope_type not in ("raw", "genAi"):
             logger.warning(f"Unknown cached span type: {envelope_type!r}")
@@ -56,7 +57,7 @@ class AnthropicRolloutWrapper:
                 )
                 if "usage" in response_dict:
                     response_dict["usage"] = {"input_tokens": 0, "output_tokens": 0}
-                return Message.model_validate(response_dict)
+                return self._validate_cached_message(response_dict)
             except Exception:
                 logger.debug("Failed to parse raw Anthropic response", exc_info=True)
                 return None
@@ -70,15 +71,16 @@ class AnthropicRolloutWrapper:
             model = cached_span.get("model", "unknown")
             finish_reasons = cached_span.get("finishReasons", [])
             stop_reason = finish_reasons[0] if finish_reasons else "end_turn"
-            content_blocks = cast(list[Any], cast(dict[str, Any], messages[0]).get("content", []))
-            return Message(
-                id="cached",
-                model=model,
-                content=content_blocks,
-                role="assistant",
-                stop_reason=stop_reason,
-                type="message",
-                usage=Usage(input_tokens=0, output_tokens=0),
+            return self._validate_cached_message(
+                {
+                    "id": "cached",
+                    "model": model,
+                    "content": cast(dict[str, Any], messages[0]).get("content", []),
+                    "role": "assistant",
+                    "stop_reason": stop_reason,
+                    "type": "message",
+                    "usage": {"input_tokens": 0, "output_tokens": 0},
+                }
             )
         except Exception:
             logger.debug(
@@ -86,6 +88,20 @@ class AnthropicRolloutWrapper:
                 exc_info=True,
             )
             return None
+
+    @staticmethod
+    def _validate_cached_message(response: dict[str, Any]) -> Message | BetaMessage:
+        from anthropic.types import Message
+
+        if any(
+            isinstance(block, dict) and cast("dict[str, Any]", block).get("type") == "mcp_tool_use"
+            for block in response.get("content", [])
+        ):
+            # MCP content blocks only exist in the beta SDK models.
+            from anthropic.types.beta import BetaMessage
+
+            return BetaMessage.model_validate(response)
+        return Message.model_validate(response)
 
     def wrap_create(
         self,
@@ -138,8 +154,8 @@ class AnthropicRolloutWrapper:
         return await wrapped(*args, **kwargs)
 
     def _create_cached_stream(
-        self, response: Message
-    ) -> Generator[RawMessageStreamEvent, None, None]:
+        self, response: Message | BetaMessage
+    ) -> Generator[RawMessageStreamEvent | BetaRawMessageStreamEvent, None, None]:
         """Yield a cached response as a sequence of streaming events."""
         from anthropic.types import (
             InputJSONDelta,
@@ -158,32 +174,51 @@ class AnthropicRolloutWrapper:
         from anthropic.types.raw_message_delta_event import Delta
 
         # 1. Message Start
-        yield RawMessageStartEvent(
-            message=Message(
-                id=response.id,
-                model=response.model,
-                role=response.role,
-                content=[],  # Content is empty in message_start
-                type="message",
-                usage=Usage(input_tokens=0, output_tokens=0),
-            ),
-            type="message_start",
-        )
+        if isinstance(response, Message):
+            yield RawMessageStartEvent(
+                message=Message(
+                    id=response.id,
+                    model=response.model,
+                    role=response.role,
+                    content=[],
+                    type="message",
+                    usage=Usage(input_tokens=0, output_tokens=0),
+                ),
+                type="message_start",
+            )
+        else:
+            from anthropic.types.beta import BetaRawMessageStartEvent
+
+            yield BetaRawMessageStartEvent(
+                message=response.model_copy(update={"content": []}), type="message_start"
+            )
 
         # 2. Content Blocks
         for i, block in enumerate(response.content):
             # Content Block Start
-            yield RawContentBlockStartEvent(
-                content_block=block,
-                index=i,
-                type="content_block_start",
-            )
+            if isinstance(response, Message):
+                yield RawContentBlockStartEvent(
+                    content_block=cast("ContentBlock", block),
+                    index=i,
+                    type="content_block_start",
+                )
+            else:
+                from anthropic.types.beta import BetaRawContentBlockStartEvent
+
+                # This block was already validated as part of the beta message.
+                yield BetaRawContentBlockStartEvent.model_construct(
+                    content_block=block, index=i, type="content_block_start"
+                )
 
             # Content Block Delta (send entire content as one delta)
             delta_obj = None
             if block.type == "text":
                 delta_obj = TextDelta(text=block.text, type="text_delta")
-            elif block.type == "tool_use":
+            elif (
+                block.type == "tool_use"
+                or block.type == "server_tool_use"
+                or block.type == "mcp_tool_use"
+            ):
                 # For tool use, we send the whole input as one delta
                 input_json = (
                     json.dumps(block.input) if not isinstance(block.input, str) else block.input
@@ -206,21 +241,35 @@ class AnthropicRolloutWrapper:
             )
 
         # 3. Message Delta
-        yield RawMessageDeltaEvent(
-            delta=Delta(
-                stop_reason=response.stop_reason,
-                stop_sequence=response.stop_sequence,
-            ),
-            type="message_delta",
-            usage=MessageDeltaUsage(output_tokens=0),
-        )
+        if isinstance(response, Message):
+            yield RawMessageDeltaEvent(
+                delta=Delta(
+                    stop_reason=response.stop_reason,
+                    stop_sequence=response.stop_sequence,
+                ),
+                type="message_delta",
+                usage=MessageDeltaUsage(output_tokens=0),
+            )
+        else:
+            from anthropic.types.beta import BetaRawMessageDeltaEvent
+
+            yield BetaRawMessageDeltaEvent.model_validate(
+                {
+                    "delta": {
+                        "stop_reason": response.stop_reason,
+                        "stop_sequence": response.stop_sequence,
+                    },
+                    "type": "message_delta",
+                    "usage": {"output_tokens": 0},
+                }
+            )
 
         # 4. Message Stop
         yield RawMessageStopEvent(type="message_stop")
 
     async def _create_async_cached_stream(
-        self, response: Message
-    ) -> AsyncGenerator[RawMessageStreamEvent, None]:
+        self, response: Message | BetaMessage
+    ) -> AsyncGenerator[RawMessageStreamEvent | BetaRawMessageStreamEvent, None]:
         """Yield a cached response as a sequence of async streaming events."""
         for event in self._create_cached_stream(response):
             yield event
