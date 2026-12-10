@@ -278,6 +278,8 @@ def set_streaming_response_attributes(
             if "server_name" in event:
                 block["server_name"] = event["server_name"]
             content.append(block)
+        elif "block" in event:
+            content.append(cast("AnthropicContentBlock", cast(object, event["block"])))
         else:
             # text block
             text = event.get("text", "")

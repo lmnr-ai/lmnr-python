@@ -89,6 +89,13 @@ def _process_response_item(
                     server_name = getattr(item.content_block, "server_name", None)
                     if server_name is not None:
                         complete_response["events"][index]["server_name"] = server_name
+            elif item.content_block.type == "redacted_thinking" or (
+                item.content_block.type.endswith("_tool_result")
+            ):
+                # These arrive whole in the start event; no deltas follow.
+                complete_response["events"][index]["block"] = item.content_block.model_dump(
+                    mode="json", exclude_unset=True
+                )
 
     elif item.type == "content_block_delta":
         index = item.index

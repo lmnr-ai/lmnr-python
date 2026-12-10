@@ -43,6 +43,7 @@ class StreamEvent(TypedDict, total=False):
     name: str
     server_name: str
     input: str
+    block: dict[str, Any]
     finish_reason: str | None
 
 
