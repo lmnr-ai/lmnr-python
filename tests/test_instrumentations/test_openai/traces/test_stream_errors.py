@@ -121,3 +121,79 @@ async def test_async_completion_stream_error_records_error(
         async for _ in stream:
             pass
     _assert_errored(span_exporter, "openai.completion")
+
+
+def _completion_ok_handler(_request: httpx2.Request) -> httpx2.Response:
+    chunks = [
+        {
+            "id": "cmpl-1",
+            "object": "text_completion",
+            "created": 1,
+            "model": "gpt-3.5-turbo-instruct",
+            "choices": [{"index": 0, "text": text, "finish_reason": None}],
+        }
+        for text in ("Hel", "lo")
+    ]
+    return httpx2.Response(
+        200,
+        content=_sse(*chunks),
+        headers={"content-type": "text/event-stream"},
+    )
+
+
+def _assert_completion_span(span_exporter: InMemorySpanExporter, text: str):
+    spans = span_exporter.get_finished_spans()
+    assert [s.name for s in spans] == ["openai.completion"]
+    assert spans[0].status.status_code == StatusCode.OK
+    output = json.loads(str((spans[0].attributes or {})["gen_ai.output.messages"]))
+    assert output[0]["text"] == text
+
+
+def test_completion_stream_context_manager(
+    instrumentor: OpenAIInstrumentor, span_exporter: InMemorySpanExporter
+):
+    with _client(_completion_ok_handler).completions.create(
+        model="gpt-3.5-turbo-instruct", prompt="hi", stream=True
+    ) as stream:
+        assert stream.response.status_code == 200
+        assert [c.choices[0].text for c in stream] == ["Hel", "lo"]
+
+    _assert_completion_span(span_exporter, "Hello")
+
+
+@pytest.mark.asyncio
+async def test_async_completion_stream_context_manager(
+    instrumentor: OpenAIInstrumentor, span_exporter: InMemorySpanExporter
+):
+    async with await _async_client(_completion_ok_handler).completions.create(
+        model="gpt-3.5-turbo-instruct", prompt="hi", stream=True
+    ) as stream:
+        assert stream.response.status_code == 200
+        assert [c.choices[0].text async for c in stream] == ["Hel", "lo"]
+
+    _assert_completion_span(span_exporter, "Hello")
+
+
+def test_completion_stream_early_close_ends_span(
+    instrumentor: OpenAIInstrumentor, span_exporter: InMemorySpanExporter
+):
+    stream = _client(_completion_ok_handler).completions.create(
+        model="gpt-3.5-turbo-instruct", prompt="hi", stream=True
+    )
+    next(iter(stream))
+    stream.close()
+
+    _assert_completion_span(span_exporter, "Hel")
+
+
+@pytest.mark.asyncio
+async def test_async_completion_stream_early_close_ends_span(
+    instrumentor: OpenAIInstrumentor, span_exporter: InMemorySpanExporter
+):
+    stream = await _async_client(_completion_ok_handler).completions.create(
+        model="gpt-3.5-turbo-instruct", prompt="hi", stream=True
+    )
+    await anext(aiter(stream))
+    await stream.close()
+
+    _assert_completion_span(span_exporter, "Hel")

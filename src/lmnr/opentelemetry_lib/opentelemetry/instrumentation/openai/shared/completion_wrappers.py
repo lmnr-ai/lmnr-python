@@ -1,5 +1,6 @@
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
-from typing import Any, cast
+from collections.abc import Awaitable, Callable, Sequence
+from types import TracebackType
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from opentelemetry import context as context_api
 from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY
@@ -7,6 +8,7 @@ from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Span
 from opentelemetry.trace.status import Status, StatusCode
 from typing_extensions import TypedDict, TypeVar
+from wrapt import ObjectProxy
 
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.openai.shared import (
     is_streaming_response,
@@ -56,7 +58,7 @@ def completion_wrapper(
     instance: Any,
     args: Sequence[Any],
     kwargs: dict[str, Any],
-) -> T | Generator[T] | None:
+) -> T | None:
     if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
         return wrapped(*args, **kwargs)
 
@@ -83,8 +85,8 @@ def completion_wrapper(
         raise
 
     if is_streaming_response(response):
-        # span will be closed after the generator is done
-        return _build_from_streaming_response(span, kwargs, response)
+        # span will be closed after the stream is done
+        return cast(T, CompletionStream(span, response))
     else:
         _handle_response(response, span)
 
@@ -98,7 +100,7 @@ async def acompletion_wrapper(
     instance: Any,
     args: Sequence[Any],
     kwargs: dict[str, Any],
-) -> T | AsyncGenerator[T] | None:
+) -> T | None:
     if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
         return await wrapped(*args, **kwargs)
 
@@ -124,8 +126,8 @@ async def acompletion_wrapper(
         raise
 
     if is_streaming_response(response):
-        # span will be closed after the generator is done
-        return _abuild_from_streaming_response(span, kwargs, response)
+        # span will be closed after the stream is done
+        return cast(T, CompletionStream(span, response))
     else:
         _handle_response(response, span)
 
@@ -193,52 +195,112 @@ def _record_stream_error(span: Span, error: BaseException):
     span.end()
 
 
-@dont_throw
-def _build_from_streaming_response(
-    span: Span,
-    _request_kwargs: dict[str, Any],
-    response: Any,
-) -> Generator[Any]:
-    complete_response: CompletionStreamResponse = {"choices": [], "model": "", "id": ""}
-    try:
-        for item in response:
-            yield item
-            _accumultated_response = _accumulate_streaming_response(complete_response, item)
-    except Exception as e:
-        _record_stream_error(span, e)
-        raise
-
-    set_response_attributes(span, cast(Any, complete_response))
-
-    if should_send_prompts():
-        _set_completions(span, complete_response["choices"])
-
-    span.set_status(Status(StatusCode.OK))
-    span.end()
+if TYPE_CHECKING:
+    _CompletionStreamBase = ObjectProxy[Any]
+else:
+    # wrapt 1.x proxies are not subscriptable at runtime
+    _CompletionStreamBase = ObjectProxy
 
 
-@dont_throw
-async def _abuild_from_streaming_response(
-    span: Span,
-    _request_kwargs: dict[str, Any],
-    response: Any,
-) -> AsyncGenerator[Any]:
-    complete_response: CompletionStreamResponse = {"choices": [], "model": "", "id": ""}
-    try:
-        async for item in response:
-            yield item
-            _accumulated_response = _accumulate_streaming_response(complete_response, item)
-    except Exception as e:
-        _record_stream_error(span, e)
-        raise
+class CompletionStream(_CompletionStreamBase):
+    """Proxy over a legacy completions `Stream` / `AsyncStream`.
 
-    set_response_attributes(span, cast(Any, complete_response))
+    A proxy rather than a generator, so the caller keeps the Stream API
+    (context manager, `close()`, `response`). The span ends exactly once: on
+    exhaustion, error, close, context-manager exit or garbage collection.
+    """
 
-    if should_send_prompts():
-        _set_completions(span, complete_response["choices"])
+    # `_self_` attributes are stored on the proxy, not on the wrapped stream
+    _self_done: bool = True
 
-    span.set_status(Status(StatusCode.OK))
-    span.end()
+    def __init__(self, span: Span, response: Any):
+        super().__init__(response)
+        self._self_span: Span = span
+        self._self_response: CompletionStreamResponse = {
+            "choices": [],
+            "model": "",
+            "id": "",
+        }
+        self._self_done = False
+
+    def __del__(self):
+        self._finish()
+
+    def __iter__(self) -> Self:
+        return self
+
+    def __aiter__(self) -> Self:
+        return self
+
+    def __next__(self) -> Any:
+        try:
+            item = self.__wrapped__.__next__()
+        except StopIteration:
+            self._finish()
+            raise
+        except Exception as e:
+            self._fail(e)
+            raise
+        _ = _accumulate_streaming_response(self._self_response, item)
+        return item
+
+    async def __anext__(self) -> Any:
+        try:
+            item = await self.__wrapped__.__anext__()
+        except StopAsyncIteration:
+            self._finish()
+            raise
+        except Exception as e:
+            self._fail(e)
+            raise
+        _ = _accumulate_streaming_response(self._self_response, item)
+        return item
+
+    def __enter__(self) -> Self:  # pyright: ignore[reportMissingSuperCall]
+        return self
+
+    def __exit__(  # pyright: ignore[reportMissingSuperCall]
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None:
+        self._finish()
+        return self.__wrapped__.__exit__(exc_type, exc_val, exc_tb)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        self._finish()
+        await self.__wrapped__.__aexit__(exc_type, exc_val, exc_tb)
+
+    def close(self) -> Any:
+        # `AsyncStream.close` is a coroutine function: hand its coroutine back
+        self._finish()
+        return self.__wrapped__.close()
+
+    @dont_throw
+    def _fail(self, error: BaseException):
+        if not self._self_done:
+            self._self_done = True
+            _record_stream_error(self._self_span, error)
+
+    @dont_throw
+    def _finish(self):
+        if self._self_done:
+            return
+        self._self_done = True
+        set_response_attributes(self._self_span, cast(Any, self._self_response))
+        if should_send_prompts():
+            _set_completions(self._self_span, self._self_response["choices"])
+        self._self_span.set_status(Status(StatusCode.OK))
+        self._self_span.end()
 
 
 @dont_throw
