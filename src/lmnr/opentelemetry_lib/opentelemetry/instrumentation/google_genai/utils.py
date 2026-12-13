@@ -76,6 +76,17 @@ def merge_text_parts(
     return merged_parts
 
 
+# state of the generation being streamed, kept in the aggregated usage
+_CURRENT = "_current_generation_"
+_FINISHED = _CURRENT + "finished"
+_CONTINUATION = _CURRENT + "continuation"
+
+
+def _start_new_generation(usage: dict[str, int]) -> None:
+    for key in [k for k in usage if k.startswith(_CURRENT)]:
+        del usage[key]
+
+
 @dont_throw
 def process_stream_chunk(
     chunk: types.GenerateContentResponse,
@@ -93,36 +104,74 @@ def process_stream_chunk(
     if chunk.model_version:
         model_version = chunk.model_version
 
+    usage = aggregated_usage_metadata
     # Currently gemini throws an error if you pass more than one candidate
     # with streaming
-    if chunk.candidates and len(chunk.candidates) > 0 and chunk.candidates[0].content:
-        final_parts += chunk.candidates[0].content.parts or []
-        role = chunk.candidates[0].content.role or role
+    candidate = chunk.candidates[0] if chunk.candidates else None
+    if candidate and candidate.content:
+        if usage.get(_FINISHED) and not usage.get(_CONTINUATION) and any(
+            p
+            and p.model_dump(exclude_none=True, exclude={"thought_signature", "thought"})
+            not in ({}, {"text": ""})
+            for p in candidate.content.parts or []
+        ):
+            _start_new_generation(usage)
+        final_parts += candidate.content.parts or []
+        role = candidate.content.role or role
     if chunk.usage_metadata:
         usage_dict = to_dict(chunk.usage_metadata)
+        # or 0, not .get(key, 0), because sometimes the value is explicitly None
+        prompt = usage_dict.get("prompt_token_count") or 0
+        current_prompt = usage.get(_CURRENT + "prompt_token_count") or 0
+        # AFC streams several billed generations, usage is cumulative within
+        # one. A different prompt count (the last chunk may be less by 1) or
+        # output counts that went down (missing ones don't count) mean a new
+        # generation
+        # a missing/zero prompt count is a placeholder (the real one may follow),
+        # until then the prompt is implied by the total
+        reference = current_prompt or usage.get(_CURRENT + "implied_prompt", 0)
+        prompt_jump = bool(prompt and reference and abs(prompt - reference) > 1)
+        slack = int(0 < prompt < current_prompt)
+        went_down = any(
+            (usage_dict.get(key) or float("inf"))
+            < usage.get(_CURRENT + key, 0) - (slack if key == "total_token_count" else 0)
+            for key in ("candidates_token_count", "total_token_count")
+        )
+        if prompt_jump or went_down:
+            if usage.get(_CONTINUATION) and not went_down:
+                # after a continuation token the SDK sums the usage of the hops
+                del usage[_CONTINUATION]
+                usage["prompt_token_count"] -= current_prompt
+            else:
+                _start_new_generation(usage)
+            current_prompt = 0
         # prompt token count is sent in every chunk
-        # (and is less by 1 in the last chunk, so we set it once);
-        # total token count in every chunk is greater by prompt token count than it should be,
-        # thus this awkward logic here
-        if aggregated_usage_metadata.get("prompt_token_count") is None:
-            # or 0, not .get(key, 0), because sometimes the value is explicitly None
-            aggregated_usage_metadata["prompt_token_count"] = (
-                usage_dict.get("prompt_token_count") or 0
+        # (and is less by 1 in the last chunk, so we set it once per generation)
+        if not current_prompt:
+            usage["prompt_token_count"] = usage.get("prompt_token_count", 0) + prompt
+            usage[_CURRENT + "prompt_token_count"] = prompt
+            total, output, thoughts = map(usage_dict.get, ("total_token_count", "candidates_token_count", "thoughts_token_count"))
+            usage[_CURRENT + "implied_prompt"] = (
+                max(total - output - (thoughts or 0), 0) if None not in (total, output) else 0
             )
-            aggregated_usage_metadata["total_token_count"] = (
-                usage_dict.get("total_token_count") or 0
-            )
-        aggregated_usage_metadata["candidates_token_count"] += (
-            usage_dict.get("candidates_token_count") or 0
+        # cumulative within a generation: keep the last value, sum generations
+        for key in (
+            "candidates_token_count",
+            "thoughts_token_count",
+            "total_token_count",
+            "cached_content_token_count",
+        ):
+            value = usage_dict.get(key)
+            if value is not None:
+                usage[key] = usage.get(key, 0) - usage.get(_CURRENT + key, 0) + value
+                usage[_CURRENT + key] = value
+    if candidate:
+        usage[_FINISHED] = usage.get(_FINISHED) or int(bool(candidate.finish_reason))
+        # a finished generation can't be continued by the SDK
+        usage[_CONTINUATION] = int(
+            not candidate.finish_reason
+            and bool(usage.get(_CONTINUATION) or candidate.continuation_token)
         )
-        aggregated_usage_metadata["total_token_count"] += (
-            usage_dict.get("candidates_token_count") or 0
-        )
-        # cached tokens describe the request's cache hit, not a per-chunk delta,
-        # so take the reported value rather than summing it across chunks
-        cached_content_token_count = usage_dict.get("cached_content_token_count")
-        if cached_content_token_count is not None:
-            aggregated_usage_metadata["cached_content_token_count"] = cached_content_token_count
     return ProcessChunkResult(
         role=role,
         model_version=model_version,
