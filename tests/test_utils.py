@@ -13,7 +13,8 @@ import pytest
 from pydantic import BaseModel, ConfigDict
 from typing_extensions import TypeVar, override
 
-from lmnr.sdk.utils import format_id, is_otel_attribute_value_type, json_dumps
+from lmnr.sdk.evaluations.models import EvaluationResultDatapoint
+from lmnr.sdk.utils import format_id, is_otel_attribute_value_type, json_dumps, serialize
 
 K = TypeVar("K")
 T = TypeVar("T")
@@ -1086,3 +1087,37 @@ def test_unwrap_container_is_the_single_source_of_truth_for_containers():
         out = json_dumps({"keep": "me", "c": wrap({(0, 1): "x"})})
         assert '"keep":"me"' in out.replace(", ", ",")
         assert "(0, 1)" in out
+
+
+def test_serialize_non_utf8_bytes_falls_back_to_standard_base64():
+    """Binary payloads (a JPEG header here) must not raise UnicodeDecodeError."""
+    assert serialize(b"\xff\xd8\xff") == "/9j/"
+    # STANDARD alphabet (`+`/`/`), same as `json_dumps`.
+    assert serialize(bytes([0xFB, 0xEF, 0xBE])) == "++++"
+
+
+def test_serialize_utf8_bytes_still_decode_to_text():
+    assert serialize(b"hello") == "hello"
+    assert serialize("héllo".encode()) == "héllo"
+
+
+def test_serialize_nested_non_utf8_bytes():
+    out = serialize({"img": b"\xff\xd8\xff", "nested": [b"\x80\x81", b"ok"]})
+    assert out == {"img": "/9j/", "nested": ["gIE=", "ok"]}
+
+
+def test_evaluation_result_datapoint_to_dict_with_non_utf8_bytes():
+    point = EvaluationResultDatapoint(
+        id=uuid.uuid4(),
+        index=0,
+        data={"img": b"\xff\xd8\xff"},
+        target=b"\x80\x81",
+        executor_output=b"\xff\xfe",
+        scores={"s": 1},
+        trace_id=uuid.uuid4(),
+        executor_span_id=uuid.uuid4(),
+    )
+    out = point.to_dict()
+    assert out["data"] == {"img": "/9j/"}
+    assert out["target"] == "gIE="
+    assert out["executorOutput"] == "//4="
