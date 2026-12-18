@@ -11,12 +11,14 @@ from collections.abc import (
     Sequence,
 )
 from importlib.metadata import version
-from typing import Any, cast
+from types import TracebackType
+from typing import TYPE_CHECKING, Any, Self
 
 from opentelemetry import context as context_api
 from opentelemetry.trace import Span
 from opentelemetry.trace.status import Status, StatusCode
 from typing_extensions import TypeVar, override
+from wrapt import ObjectProxy
 
 from groq._streaming import AsyncStream, Stream
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.groq.span_utils import (
@@ -49,6 +51,12 @@ logger = get_default_logger(__name__)
 _instruments = ("groq >= 0.9.0",)
 
 T = TypeVar("T")
+
+if TYPE_CHECKING:
+    _StreamProxyBase = ObjectProxy[Any]
+else:
+    # wrapt 1.x proxies are not subscriptable at runtime
+    _StreamProxyBase = ObjectProxy
 
 
 def is_streaming_response(response: Any) -> bool:
@@ -123,6 +131,85 @@ def _record_error(span: Span, error: BaseException):
     span.end()
 
 
+class InstrumentedStream(_StreamProxyBase):
+    """Proxy over the SDK's `Stream` that iterates through the instrumented chunks.
+
+    Keeps the rest of the `Stream` API (`with`, `close()`, `response`) working.
+    """
+
+    def __init__(self, stream: Any, span: Span):
+        super().__init__(stream)
+        self._self_span: Span = span
+        self._self_chunks: Generator[Any] = _create_stream_processor(stream, span)
+
+    @override
+    def __iter__(self) -> Self:
+        return self
+
+    def __next__(self) -> Any:
+        return next(self._self_chunks)
+
+    @override
+    def __enter__(self) -> Self:  # pyright: ignore[reportMissingSuperCall]
+        return self
+
+    @override
+    def __exit__(  # pyright: ignore[reportMissingSuperCall]
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        if exc_val is not None and self._self_span.is_recording():
+            _record_error(self._self_span, exc_val)
+        self.close()
+
+    def close(self) -> None:
+        self._self_chunks.close()
+        # A stream closed before its first chunk never started the generator.
+        _finish_stream(self._self_span, StreamAccumulator())
+        self.__wrapped__.close()
+
+
+class InstrumentedAsyncStream(_StreamProxyBase):
+    """Async counterpart of `InstrumentedStream` for the SDK's `AsyncStream`."""
+
+    def __init__(self, stream: Any, span: Span):
+        super().__init__(stream)
+        self._self_span: Span = span
+        self._self_chunks: AsyncGenerator[Any] = _create_async_stream_processor(stream, span)
+
+    def __aiter__(self) -> Self:
+        return self
+
+    async def __anext__(self) -> Any:
+        return await anext(self._self_chunks)
+
+    @override
+    async def __aenter__(self) -> Self:
+        return self
+
+    @override
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        if exc_val is not None and self._self_span.is_recording():
+            _record_error(self._self_span, exc_val)
+        await self.close()
+
+    async def close(self) -> None:
+        await self._self_chunks.aclose()
+        _finish_stream(self._self_span, StreamAccumulator())
+        await self.__wrapped__.close()
+
+    async def aclose(self) -> None:
+        # The instrumented result used to be a bare async generator.
+        await self.close()
+
+
 @dont_throw
 def _handle_input(span: Span, kwargs: dict[str, Any]):
     set_model_input_attributes(span, kwargs)
@@ -141,7 +228,7 @@ def _wrap(
     _instance: Any,
     args: Sequence[Any],
     kwargs: dict[str, Any],
-) -> T | Generator[T]:
+) -> T | InstrumentedStream:
     """Instruments and calls every function defined in WRAPPED_FUNCTIONS."""
     if context_api.get_value(context_api._SUPPRESS_INSTRUMENTATION_KEY):
         return wrapped(*args, **kwargs)
@@ -163,7 +250,7 @@ def _wrap(
 
     if is_streaming_response(response):
         try:
-            return _create_stream_processor(cast(Iterable[Any], response), span)
+            return InstrumentedStream(response, span)
         except Exception as ex:
             logger.warning("Failed to process streaming response for groq span", exc_info=True)
             span.record_exception(ex)
@@ -189,7 +276,7 @@ async def _awrap(
     _instance: Any,
     args: Sequence[Any],
     kwargs: dict[str, Any],
-) -> T | AsyncGenerator[T]:
+) -> T | InstrumentedAsyncStream:
     """Instruments and calls every function defined in WRAPPED_FUNCTIONS."""
     if context_api.get_value(context_api._SUPPRESS_INSTRUMENTATION_KEY):
         return await wrapped(*args, **kwargs)
@@ -211,7 +298,7 @@ async def _awrap(
 
     if is_streaming_response(response):
         try:
-            return _create_async_stream_processor(cast(AsyncIterable[Any], response), span)
+            return InstrumentedAsyncStream(response, span)
         except Exception as ex:
             logger.warning(
                 "Failed to process streaming response for groq span",

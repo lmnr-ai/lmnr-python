@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
-from groq import APIError, AsyncGroq, Groq, RateLimitError
+from groq import APIError, AsyncGroq, AsyncStream, Groq, RateLimitError, Stream
 from groq.types.chat import (
     ChatCompletionContentPartImageParam,
     ChatCompletionMessageParam,
@@ -509,3 +509,96 @@ async def test_async_chat_stream_early_close_ends_span(
 
     span = _only_span(span_exporter)
     assert span.status.status_code == StatusCode.OK
+
+
+def test_chat_stream_context_manager(
+    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+):
+    with _client(_two_chunk_handler).chat.completions.create(
+        model=MODEL, messages=TOOL_MESSAGES, stream=True
+    ) as stream:
+        assert isinstance(stream, Stream)
+        content = "".join(chunk.choices[0].delta.content or "" for chunk in stream)
+
+    assert content == "Hello"
+    assert stream.response.is_closed
+    span = _only_span(span_exporter)
+    assert span.status.status_code == StatusCode.OK
+    assert _attr_json(span, "gen_ai.output.messages")[0]["message"]["content"] == "Hello"
+
+
+@pytest.mark.asyncio
+async def test_async_chat_stream_context_manager(
+    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+):
+    response = await _async_client(_two_chunk_handler).chat.completions.create(
+        model=MODEL, messages=TOOL_MESSAGES, stream=True
+    )
+    async with response as stream:
+        assert isinstance(stream, AsyncStream)
+        content = "".join([chunk.choices[0].delta.content or "" async for chunk in stream])
+
+    assert content == "Hello"
+    assert stream.response.is_closed
+    span = _only_span(span_exporter)
+    assert span.status.status_code == StatusCode.OK
+    assert _attr_json(span, "gen_ai.output.messages")[0]["message"]["content"] == "Hello"
+
+
+def test_chat_stream_closed_before_first_chunk_ends_span(
+    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+):
+    with _client(_two_chunk_handler).chat.completions.create(
+        model=MODEL, messages=TOOL_MESSAGES, stream=True
+    ) as stream:
+        pass
+
+    assert stream.response.is_closed
+    assert _only_span(span_exporter).status.status_code == StatusCode.OK
+
+
+@pytest.mark.asyncio
+async def test_async_chat_stream_closed_before_first_chunk_ends_span(
+    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+):
+    stream = await _async_client(_two_chunk_handler).chat.completions.create(
+        model=MODEL, messages=TOOL_MESSAGES, stream=True
+    )
+    await stream.close()  # pyright: ignore[reportAttributeAccessIssue]
+
+    assert stream.response.is_closed  # pyright: ignore[reportAttributeAccessIssue]
+    assert _only_span(span_exporter).status.status_code == StatusCode.OK
+
+
+def test_chat_stream_context_manager_body_error_ends_span_with_error(
+    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+):
+    with (
+        pytest.raises(RuntimeError),
+        _client(_two_chunk_handler).chat.completions.create(
+            model=MODEL, messages=TOOL_MESSAGES, stream=True
+        ) as stream,
+    ):
+        for _ in stream:
+            raise RuntimeError("boom")
+
+    span = _only_span(span_exporter)
+    assert span.status.status_code == StatusCode.ERROR
+    assert _attrs(span)["error.type"] == "RuntimeError"
+
+
+@pytest.mark.asyncio
+async def test_async_chat_stream_context_manager_body_error_ends_span_with_error(
+    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+):
+    response = await _async_client(_two_chunk_handler).chat.completions.create(
+        model=MODEL, messages=TOOL_MESSAGES, stream=True
+    )
+    with pytest.raises(RuntimeError):
+        async with response as stream:
+            async for _ in stream:
+                raise RuntimeError("boom")
+
+    span = _only_span(span_exporter)
+    assert span.status.status_code == StatusCode.ERROR
+    assert _attrs(span)["error.type"] == "RuntimeError"
