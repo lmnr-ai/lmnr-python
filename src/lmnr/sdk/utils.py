@@ -192,7 +192,11 @@ def serialize(obj: Any) -> JsonValue:
             # behavior, it just describes the same shape the code always had.
             return cast(JsonValue, dataclasses.asdict(o))
         elif isinstance(o, bytes):
-            return o.decode("utf-8")
+            try:
+                return o.decode("utf-8")
+            except UnicodeDecodeError:
+                # Binary payload (image, audio, ...): same standard base64 as `json_dumps`.
+                return base64.b64encode(o).decode("ascii")
         elif isinstance(o, pydantic.BaseModel):
             return serialize(o.model_dump())
         elif isinstance(o, (tuple, set, frozenset, list)):
