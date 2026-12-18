@@ -66,7 +66,7 @@ class Datasets(BaseResource):
         if create_dataset and name is None:
             raise ValueError("Name must be provided when creating a new dataset")
 
-        identifier = {"name": name} if name is not None else {"datasetId": id}
+        identifier = {"name": name} if name is not None else {"datasetId": str(id)}
 
         total_batches = math.ceil(len(points) / batch_size)
         response = None
