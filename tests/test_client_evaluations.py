@@ -1435,3 +1435,26 @@ class TestTaskIdWire:
             pulled = client.datasets.pull(name="ds")
         assert [dp.task_id for dp in pulled["items"]] == ["a", None]
         client.close()
+
+    def test_dataset_push_by_id_sends_string_id(self):
+        client = LaminarClient(base_url="http://test-api.com", project_api_key="test-key")
+        dataset_id = uuid.uuid4()
+        push_response = MagicMock(status_code=200)
+        push_response.json.return_value = {"datasetId": str(dataset_id)}
+        with patch.object(client.datasets._client, "post", return_value=push_response) as post:
+            _resp = client.datasets.push([Datapoint(data=1)], id=dataset_id)
+        assert post.call_args[1]["json"]["datasetId"] == str(dataset_id)
+        client.close()
+
+    @pytest.mark.asyncio
+    async def test_async_dataset_push_by_id_sends_string_id(self):
+        client = AsyncLaminarClient(base_url="http://test-api.com", project_api_key="test-key")
+        dataset_id = uuid.uuid4()
+        push_response = MagicMock(status_code=200)
+        push_response.json.return_value = {"datasetId": str(dataset_id)}
+        with patch.object(
+            client.datasets._client, "post", new_callable=AsyncMock, return_value=push_response
+        ) as post:
+            _resp = await client.datasets.push([Datapoint(data=1)], id=dataset_id)
+        assert post.call_args[1]["json"]["datasetId"] == str(dataset_id)
+        await client.close()
