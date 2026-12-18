@@ -28,6 +28,7 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.litellm.wrappers.respo
     process_responses_response,
 )
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.litellm.wrappers.responses.streaming import (
+    process_responses_async_streaming_response,
     process_responses_streaming_response,
 )
 from lmnr.version import __version__
@@ -1914,6 +1915,47 @@ def test_litellm_responses_records_cache_write_tokens(
     assert attributes["gen_ai.usage.cache_read.input_tokens"] == 25
     assert attributes["gen_ai.usage.input_tokens"] == 100
     assert attributes["gen_ai.usage.cache_write.input_tokens"] == 40
+
+
+@pytest.mark.parametrize("event_type", ["response.incomplete", "response.failed"])
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.asyncio
+async def test_litellm_responses_stream_records_non_completed_terminal_event(
+    span_exporter: InMemorySpanExporter, event_type: str, is_async: bool
+):
+    chunks: list[dict[str, Any]] = [
+        {"type": "response.created", "response": {"id": "resp_1", "output": []}},
+        {
+            "type": event_type,
+            "response": {
+                "id": "resp_1",
+                "model": "gpt-4.1-nano",
+                "usage": {"input_tokens": 100, "output_tokens": 16, "total_tokens": 116},
+                "output": [{"type": "message", "role": "assistant", "content": []}],
+            },
+        },
+    ]
+    span = Laminar.start_span("litellm.responses", span_type="LLM")
+    if is_async:
+
+        async def stream():
+            for chunk in chunks:
+                yield chunk
+
+        received = [c async for c in process_responses_async_streaming_response(span, stream())]
+    else:
+        received = list(process_responses_streaming_response(span, iter(chunks)))
+    assert received == chunks
+
+    (finished_span,) = span_exporter.get_finished_spans()
+    attributes = finished_span.attributes or {}
+    assert attributes["gen_ai.response.id"] == "resp_1"
+    assert attributes["gen_ai.usage.input_tokens"] == 100
+    assert attributes["gen_ai.usage.output_tokens"] == 16
+    assert (
+        json.loads(cast(str, attributes["gen_ai.output.messages"]))
+        == chunks[-1]["response"]["output"]
+    )
 
 
 @pytest.mark.vcr(record_mode="once")

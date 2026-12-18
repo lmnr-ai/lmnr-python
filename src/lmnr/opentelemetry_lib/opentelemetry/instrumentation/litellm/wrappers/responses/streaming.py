@@ -24,6 +24,9 @@ from lmnr.sdk.utils import json_dumps
 logger = get_default_logger(__name__)
 T = TypeVar("T")
 
+# Events that end a stream and carry the final response (usage and output).
+_TERMINAL_EVENT_TYPES = ("response.completed", "response.incomplete", "response.failed")
+
 
 class _Usage(TypedDict, total=False):
     input_tokens: int
@@ -46,7 +49,7 @@ class _FinalResponse(TypedDict, total=False):
 def _set_final_response_attributes(
     span: Span, final_response: _FinalResponse, record_raw_response: bool = False
 ):
-    """Set span attributes from the final completed response."""
+    """Set span attributes from the final response."""
     try:
         set_span_attribute(span, "gen_ai.response.id", final_response.get("id"))
         set_span_attribute(span, "gen_ai.response.model", final_response.get("model"))
@@ -102,14 +105,13 @@ def process_responses_streaming_response(
     """
     Process streaming responses for sync responses.
     The stream contains various event types, but we primarily care about
-    the final 'response.completed' event which has all the data we need.
+    the terminal event (completed, incomplete or failed) which has all the data we need.
     """
     final_response = None
     try:
         for chunk in stream:
             chunk_dict = to_dict(chunk)
-            # Check if this is the final completed event
-            if chunk_dict.get("type") == "response.completed":
+            if chunk_dict.get("type") in _TERMINAL_EVENT_TYPES:
                 final_response = chunk_dict.get("response")
             yield chunk
     except Exception as e:
@@ -135,14 +137,13 @@ async def process_responses_async_streaming_response(
     """
     Process streaming responses for async responses.
     The stream contains various event types, but we primarily care about
-    the final 'response.completed' event which has all the data we need.
+    the terminal event (completed, incomplete or failed) which has all the data we need.
     """
     final_response = None
     try:
         async for chunk in stream:
             chunk_dict = to_dict(chunk)
-            # Check if this is the final completed event
-            if chunk_dict.get("type") == "response.completed":
+            if chunk_dict.get("type") in _TERMINAL_EVENT_TYPES:
                 final_response = chunk_dict.get("response")
             yield chunk
     except Exception as e:
