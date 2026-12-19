@@ -135,5 +135,107 @@ async def test_async_stream_closed_early_ends_span(
     )
     for _ in range(event_count):
         await anext(stream)
-    await cast("Any", stream).aclose()  # wrapped stream is an async generator at runtime
+    await cast("Any", stream).aclose()  # aclose() kept for callers of the old generator return
     _assert_finished_ok(span_exporter, expected_text)
+
+
+def test_stream_keeps_sdk_stream_api(
+    instrumentor: AnthropicInstrumentor, span_exporter: InMemorySpanExporter
+):
+    client = Anthropic(
+        api_key="test",
+        max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(_handler)),
+    )
+    with client.messages.create(
+        model="claude-sonnet-4-5",
+        max_tokens=16,
+        messages=[{"role": "user", "content": "hi"}],
+        stream=True,
+    ) as stream:
+        assert stream.response.status_code == 200
+        for _ in range(4):
+            next(stream)
+    _assert_finished_ok(span_exporter, "Hello")
+
+
+@pytest.mark.asyncio
+async def test_async_stream_keeps_sdk_stream_api(
+    instrumentor: AnthropicInstrumentor, span_exporter: InMemorySpanExporter
+):
+    client = AsyncAnthropic(
+        api_key="test",
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(_handler)),
+    )
+    async with await client.messages.create(
+        model="claude-sonnet-4-5",
+        max_tokens=16,
+        messages=[{"role": "user", "content": "hi"}],
+        stream=True,
+    ) as stream:
+        assert stream.response.status_code == 200
+        for _ in range(4):
+            await anext(stream)
+        await stream.close()
+    _assert_finished_ok(span_exporter, "Hello")
+
+
+def _assert_failed_with_partial_data(span_exporter: InMemorySpanExporter) -> None:
+    spans = span_exporter.get_finished_spans()
+    assert [s.name for s in spans] == ["anthropic.chat"]
+    span = spans[0]
+    assert span.status.status_code == StatusCode.ERROR
+    assert [e.name for e in span.events] == ["exception"]
+    attributes = span.attributes
+    assert attributes is not None
+    assert attributes["error.type"] == "ValueError"
+    assert attributes["gen_ai.response.id"] == "msg_1"
+    assert attributes["gen_ai.usage.input_tokens"] == 5
+    messages = json.loads(cast(str, attributes["gen_ai.output.messages"]))
+    assert messages[0]["content"] == [{"type": "text", "text": "Hello"}]
+
+
+def test_stream_left_by_exception_keeps_partial_data(
+    instrumentor: AnthropicInstrumentor, span_exporter: InMemorySpanExporter
+):
+    client = Anthropic(
+        api_key="test",
+        max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(_handler)),
+    )
+    with (
+        pytest.raises(ValueError, match="boom"),
+        client.messages.create(
+            model="claude-sonnet-4-5",
+            max_tokens=16,
+            messages=[{"role": "user", "content": "hi"}],
+            stream=True,
+        ) as stream,
+    ):
+        for _ in range(4):
+            next(stream)
+        raise ValueError("boom")
+    _assert_failed_with_partial_data(span_exporter)
+
+
+@pytest.mark.asyncio
+async def test_async_stream_left_by_exception_keeps_partial_data(
+    instrumentor: AnthropicInstrumentor, span_exporter: InMemorySpanExporter
+):
+    client = AsyncAnthropic(
+        api_key="test",
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(_handler)),
+    )
+    with pytest.raises(ValueError, match="boom"):
+        async with await client.messages.create(
+            model="claude-sonnet-4-5",
+            max_tokens=16,
+            messages=[{"role": "user", "content": "hi"}],
+            stream=True,
+        ) as stream:
+            for _ in range(4):
+                await anext(stream)
+            raise ValueError("boom")
+    _assert_failed_with_partial_data(span_exporter)
