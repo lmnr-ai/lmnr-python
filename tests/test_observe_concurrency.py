@@ -67,6 +67,35 @@ async def test_asyncio_parallel_spans_separate_traces(
 
 
 @pytest.mark.asyncio
+async def test_asyncio_timeout_restores_parent_for_next_tool(span_exporter: InMemorySpanExporter):
+    ready = asyncio.Event()
+
+    @observe(span_type="TOOL")
+    async def wait_for_input() -> None:
+        _ = await ready.wait()
+
+    @observe(span_type="TOOL")
+    async def fallback() -> None:
+        ready.set()
+
+    @observe()
+    async def run_agent() -> None:
+        # The timeout cancels the current task, so the fallback runs in the same context.
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0):
+                await wait_for_input()
+        await fallback()
+
+    await run_agent()
+
+    spans = {span.name: span for span in span_exporter.get_finished_spans()}
+    assert set(spans) == {"run_agent", "wait_for_input", "fallback"}
+    assert _parent(spans["wait_for_input"]) == _ctx(spans["run_agent"])
+    assert _parent(spans["fallback"]) == _ctx(spans["run_agent"])
+    assert Laminar.get_current_span() is None
+
+
+@pytest.mark.asyncio
 async def test_asyncio_parallel_spans_same_parent(span_exporter: InMemorySpanExporter):
     """Test multiple parallel async spans within one parent share the same trace."""
 
