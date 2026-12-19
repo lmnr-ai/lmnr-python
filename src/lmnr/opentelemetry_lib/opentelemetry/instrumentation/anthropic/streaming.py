@@ -228,7 +228,10 @@ def build_from_streaming_response(
         for item in response:
             _process_response_item(item, complete_response)
             yield item
-    except Exception as e:
+    except GeneratorExit:
+        # The stream was closed early, which is not a failure.
+        raise
+    except BaseException as e:
         error = e
         raise
     finally:
@@ -249,7 +252,10 @@ async def abuild_from_streaming_response(
         async for item in response:
             _process_response_item(item, complete_response)
             yield item
-    except Exception as e:
+    except GeneratorExit:
+        # The stream was closed early, which is not a failure.
+        raise
+    except BaseException as e:
         error = e
         raise
     finally:
