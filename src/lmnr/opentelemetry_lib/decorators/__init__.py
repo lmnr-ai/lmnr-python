@@ -377,6 +377,10 @@ def async_observe_base(
                     res = await fn(*args, **kwargs)
                 else:
                     res = await mocked.arun(span, args, kwargs)
+            except asyncio.CancelledError:
+                # Restore the parent's context without recording cancellation as an error.
+                _cleanup_span(span, did_push_context)
+                raise
             except Exception as e:
                 _process_exception(span, e)
                 _cleanup_span(span, did_push_context)
