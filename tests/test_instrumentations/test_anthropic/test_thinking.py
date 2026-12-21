@@ -9,7 +9,7 @@ from .utils import successful_spans
 
 
 @pytest.mark.vcr
-def test_anthropic_thinking_legacy(
+def test_anthropic_thinking(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -76,7 +76,7 @@ def test_anthropic_thinking_legacy(
 
 @pytest.mark.vcr
 @pytest.mark.asyncio
-async def test_async_anthropic_thinking_legacy(
+async def test_async_anthropic_thinking(
     instrumentor: Any,
     async_anthropic_client: AsyncAnthropic,
     span_exporter: InMemorySpanExporter,
@@ -138,7 +138,7 @@ async def test_async_anthropic_thinking_legacy(
 
 
 @pytest.mark.vcr
-def test_anthropic_thinking_streaming_legacy(
+def test_anthropic_thinking_streaming(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -211,7 +211,7 @@ def test_anthropic_thinking_streaming_legacy(
 
 @pytest.mark.vcr
 @pytest.mark.asyncio
-async def test_async_anthropic_thinking_streaming_legacy(
+async def test_async_anthropic_thinking_streaming(
     instrumentor: Any,
     async_anthropic_client: AsyncAnthropic,
     span_exporter: InMemorySpanExporter,

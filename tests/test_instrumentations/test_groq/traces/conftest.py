@@ -34,7 +34,7 @@ def async_groq_client():
 
 
 @pytest.fixture(scope="function")
-def instrument_legacy(tracer_provider: TracerProvider) -> Generator[GroqInstrumentor]:
+def instrumentor(tracer_provider: TracerProvider) -> Generator[GroqInstrumentor]:
     instrumentor = GroqInstrumentor()
     was_already_instrumented = instrumentor.is_instrumented_by_opentelemetry
     if not was_already_instrumented:
