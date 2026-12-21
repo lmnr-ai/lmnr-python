@@ -201,7 +201,7 @@ def test_byte_limit_flush_does_not_block_the_ending_thread():
     which the load tests measured at a p99 of 664 ms.
     """
     exporter, processor, tracer = _make_processor(max_export_batch_size_bytes=_BYTE_LIMIT)
-    exporter.export_delay_s = 0.5
+    exporter.export_delay_s = 0.2
 
     latencies: list[float] = []
     for i in range(_SPANS_PER_BATCH * 2 + 1):
@@ -212,8 +212,9 @@ def test_byte_limit_flush_does_not_block_the_ending_thread():
         latencies.append(time.perf_counter() - started)
         assert _wait_for(lambda: not processor._flush_requested.is_set())
 
-    # Exports of 500 ms each fired, yet no `end()` waited on one.
+    # Exports of 200 ms each fired, yet no `end()` waited on one.
     assert exporter.batch_count >= 2
+    assert max(latencies) < exporter.export_delay_s / 2
 
 
 def test_a_producer_outrunning_the_flush_thread_is_back_pressured():
@@ -344,7 +345,7 @@ def test_spans_below_half_the_limit_are_handed_off():
     exporting.
     """
     exporter, processor, tracer = _make_processor(max_export_batch_size_bytes=_BYTE_LIMIT)
-    exporter.export_delay_s = 0.4
+    exporter.export_delay_s = 0.2
     payload = int(_BYTE_LIMIT * 0.3)
 
     latencies: list[float] = []
@@ -356,8 +357,9 @@ def test_spans_below_half_the_limit_are_handed_off():
         latencies.append(time.perf_counter() - started)
         assert _wait_for(lambda: not processor._flush_requested.is_set())
 
-    # The byte limit fired, but on the flush thread: no `end()` saw the 400 ms.
+    # The byte limit fired, but on the flush thread: no `end()` saw the 200 ms.
     assert _wait_for(lambda: exporter.batch_count >= 1)
+    assert max(latencies) < exporter.export_delay_s / 2
 
     _flush_success = processor.force_flush()
     assert exporter.span_count == 6
@@ -448,14 +450,14 @@ def test_spans_ending_during_an_export_are_not_lost():
     delay — which the tests set to 10 minutes.
     """
     exporter, processor, tracer = _make_processor(max_export_batch_size_bytes=_BYTE_LIMIT)
-    exporter.export_delay_s = 0.3
+    exporter.export_delay_s = 0.1
 
     # Enough spans to trip the limit twice, paced so later spans arrive while the
     # first export is still in flight.
     n_spans = _SPANS_PER_BATCH * 2
     for i in range(n_spans):
         _emit(tracer, f"span-{i}", payload_size=_SPAN_BYTES)
-        time.sleep(0.01)
+        time.sleep(0.003)
 
     assert _wait_for(lambda: exporter.span_count >= _SPANS_PER_BATCH)
     _flush_success = processor.force_flush()

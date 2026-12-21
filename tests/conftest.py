@@ -1,5 +1,7 @@
 import asyncio
+import sys
 from collections.abc import Generator
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -10,7 +12,6 @@ from opentelemetry.sdk.trace.export import SpanExporter
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from lmnr import Laminar
-from lmnr.opentelemetry_lib.litellm import LaminarLiteLLMCallback
 from lmnr.opentelemetry_lib.tracing import clear_tracing_state, init_tracing
 from lmnr.opentelemetry_lib.tracing.instruments import Instruments
 from lmnr.sdk.client.asynchronous.async_client import AsyncLaminarClient
@@ -45,8 +46,16 @@ def span_exporter() -> SpanExporter:
         # breaking `test_google_genai*.py`'s raw-SDK tests. ADK's own tests
         # (`tests/test_google_adk.py`) re-enable GOOGLE_ADK and disable
         # GOOGLE_GENAI for their own module.
+        # Spans go to `exporter`, but `initialize` also builds a real OTLP log
+        # exporter. Make it HTTP to a closed local port: a gRPC channel's poller
+        # makes every later `fork()` print "FD from fork parent still in poll
+        # list" to the child's stderr (breaking stream assertions in the relay
+        # tests), and no test should send logs to api.lmnr.ai.
         Laminar.initialize(
             project_api_key="test_key",
+            base_url="http://127.0.0.1",
+            http_port=9,
+            force_http=True,
             disable_batch=True,
             disabled_instruments={
                 Instruments.PYDANTIC_AI,
@@ -57,29 +66,34 @@ def span_exporter() -> SpanExporter:
     return exporter
 
 
-@pytest.fixture(scope="function")
-def litellm_callback() -> Generator[LaminarLiteLLMCallback, None, None]:
-    from lmnr.opentelemetry_lib.opentelemetry.instrumentation.openai import (
-        OpenAIInstrumentor,
-    )
+@pytest.fixture
+def laminar_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Restore every `Laminar` class attribute (`_Laminar__*`: initialized flag,
+    key, URLs, global metadata, debug exit hook) after the test. Use it in any
+    test that calls `Laminar.initialize` or sets that state directly: the
+    session fixture initialized Laminar once, and later tests see its state."""
+    for name in [n for n in vars(Laminar) if n.startswith("_Laminar__")]:
+        monkeypatch.setattr(Laminar, name, vars(Laminar)[name])
 
-    # Check if OpenAI was instrumented before we create the LiteLLM callback
-    instrumentor = OpenAIInstrumentor()
-    was_instrumented = instrumentor.is_instrumented_by_opentelemetry
 
-    # Create the callback (this will uninstrument OpenAI if it was instrumented)
-    callback = LaminarLiteLLMCallback()
+@pytest.fixture
+def isolated_eval_imports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Undo what loading an `eval.py` from `tmp_path` leaves behind: its evals
+    root on `sys.path`, its modules (`eval.py`, `_shared.*`) in `sys.modules`
+    and `lmnr.evals.runner`'s cache. Another test's evals root has its own
+    `_shared`, and stale path entries slow every later import."""
+    from lmnr.evals import runner
 
-    yield callback
-
-    # Re-instrument OpenAI if it was originally instrumented
-    if was_instrumented and not instrumentor.is_instrumented_by_opentelemetry:
-        # Re-instrument with the same settings as the global initialization
-        from lmnr.opentelemetry_lib.tracing import get_tracer_wrapper
-
-        wrapper = get_tracer_wrapper()
-        if wrapper is not None:
-            instrumentor.instrument(tracer_provider=wrapper.tracer_provider)
+    monkeypatch.setattr(runner, "_modules", {})
+    saved_path = list(sys.path)
+    yield
+    sys.path[:] = saved_path
+    # String prefixes: resolving every module's path takes ~0.3 s per test.
+    roots = tuple({str(tmp_path), str(tmp_path.resolve())})
+    for name, module in list(sys.modules.items()):
+        file = getattr(module, "__file__", None)
+        if isinstance(file, str) and file.startswith(roots):
+            del sys.modules[name]
 
 
 @pytest.fixture

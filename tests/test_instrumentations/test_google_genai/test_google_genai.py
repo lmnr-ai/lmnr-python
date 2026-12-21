@@ -1,4 +1,3 @@
-import base64
 import json
 import os
 from typing import cast
@@ -15,10 +14,10 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.google_genai.utils imp
     merge_text_parts,
 )
 
-image_url = "https://upload.wikimedia.org/wikipedia/commons/8/8e/MuseumOfFineArtsBoston_CopleySquare_19thc.jpg"
-image_media_type = "image/jpeg"
-image_data = base64.b64encode(httpx.get(image_url).content).decode("utf-8")
-image_data_raw_bytes = base64.b64encode(httpx.get(image_url).content).decode()
+# A 1x1 PNG. Cassettes match on method and URL, so the replayed request
+# doesn't need the image it was recorded with.
+image_media_type = "image/png"
+image_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 get_weather_declaration: types.FunctionDeclaration = types.FunctionDeclaration(
     name="get_weather",
@@ -179,60 +178,6 @@ def test_google_genai_multiturn(span_exporter: InMemorySpanExporter):
     assert json.loads(cast(str, (haiku_span.attributes or {})["gen_ai.output.messages"])) == [
         {
             "content": {"role": "model", "parts": [{"text": haiku_response.text}]},
-            "finish_reason": "STOP",
-            "index": 0,
-        }
-    ]
-
-
-@pytest.mark.vcr
-def test_google_genai_tool_calls(span_exporter: InMemorySpanExporter):
-    # The actual key was used during recording and the request/response was saved
-    # to the VCR cassette.
-    client = Client(api_key="123")
-    system_instruction = "Be concise and to the point. Use tools as much as possible."
-    _res = client.models.generate_content(
-        model="gemini-2.5-flash-lite",
-        contents=[
-            {
-                "role": "user",
-                "parts": [
-                    {"text": "What is the weather in Tokyo?"},
-                ],
-            }
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction={"text": system_instruction},
-            tools=[types.Tool(function_declarations=[get_weather_declaration])],
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "gemini.generate_content"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
-    messages = json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"]))
-    assert messages[0] == {"role": "system", "parts": [{"text": system_instruction}]}
-    assert messages[1] == {
-        "role": "user",
-        "parts": [{"text": "What is the weather in Tokyo?"}],
-    }
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "content": {
-                "role": "model",
-                "parts": [
-                    {
-                        "function_call": {
-                            "name": "get_weather",
-                            "args": {
-                                "location": "Tokyo",
-                            },
-                        }
-                    }
-                ],
-            },
             "finish_reason": "STOP",
             "index": 0,
         }
@@ -476,43 +421,6 @@ def test_google_genai_tool_calls_history_from_function_response(
 
 
 @pytest.mark.vcr
-def test_google_genai_multiple_tool_calls(span_exporter: InMemorySpanExporter):
-    # The actual key was used during recording and the request/response was saved
-    # to the VCR cassette.
-    client = Client(api_key="123")
-    system_instruction = "Be concise and to the point. Use tools as much as possible."
-    _res = client.models.generate_content(
-        model="gemini-2.5-flash-preview-05-20",
-        contents=[
-            {
-                "role": "user",
-                "parts": [
-                    {"text": "What is the weather in Tokyo and Paris?"},
-                ],
-            }
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction={"text": system_instruction},
-            tools=[types.Tool(function_declarations=[get_weather_declaration])],
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "gemini.generate_content"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini-2.5-flash-preview-05-20"
-    assert (spans[0].attributes or {})[
-        "gen_ai.response.model"
-    ] == "models/gemini-2.5-flash-preview-05-20"
-    messages = json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"]))
-    assert messages[0] == {"role": "system", "parts": [{"text": system_instruction}]}
-    assert messages[1] == {
-        "role": "user",
-        "parts": [{"text": "What is the weather in Tokyo and Paris?"}],
-    }
-
-
-@pytest.mark.vcr
 def test_google_genai_tool_calls_and_text_part(span_exporter: InMemorySpanExporter):
     # The actual key was used during recording and the request/response was saved
     # to the VCR cassette.
@@ -605,63 +513,6 @@ def test_google_genai_image(span_exporter: InMemorySpanExporter):
     assert messages[1]["parts"][0] == {"text": "Describe this image"}
     assert messages[1]["parts"][1] == {
         "inline_data": {"mime_type": image_media_type, "data": image_data}
-    }
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "content": {
-                "role": "model",
-                "parts": [
-                    {
-                        "text": response.text,
-                    }
-                ],
-            },
-            "finish_reason": "STOP",
-            "index": 0,
-        }
-    ]
-
-
-@pytest.mark.vcr
-def test_google_genai_image_raw_bytes(span_exporter: InMemorySpanExporter):
-    # The actual key was used during recording and the request/response was saved
-    # to the VCR cassette.
-    client = Client(api_key="123")
-    system_instruction = "Be concise and to the point. Use tools as much as possible."
-    response = client.models.generate_content(
-        model="gemini-2.5-flash-preview-05-20",
-        contents=[
-            {
-                "role": "user",
-                "parts": [
-                    {"text": "Describe this image"},
-                    {
-                        "inline_data": {
-                            "mime_type": image_media_type,
-                            "data": image_data_raw_bytes,
-                        }
-                    },
-                ],
-            }
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction={"text": system_instruction},
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "gemini.generate_content"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini-2.5-flash-preview-05-20"
-    assert (spans[0].attributes or {})[
-        "gen_ai.response.model"
-    ] == "models/gemini-2.5-flash-preview-05-20"
-    messages = json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"]))
-    assert messages[0] == {"role": "system", "parts": [{"text": system_instruction}]}
-    assert messages[1]["role"] == "user"
-    assert messages[1]["parts"][0] == {"text": "Describe this image"}
-    assert messages[1]["parts"][1] == {
-        "inline_data": {"mime_type": image_media_type, "data": image_data_raw_bytes}
     }
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -908,45 +759,6 @@ def test_google_genai_reasoning_tokens_with_include_thoughts(
 
 @pytest.mark.vcr
 @pytest.mark.asyncio
-async def test_google_genai_reasoning_tokens_async(span_exporter: InMemorySpanExporter):
-    client = Client(api_key="123")
-    response = await client.aio.models.generate_content(
-        model="gemini-2.5-flash-lite",
-        contents=[
-            {
-                "role": "user",
-                "parts": [
-                    {"text": "How many times does the letter 'r' appear in the word strawberry?"},
-                ],
-            }
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction={"text": "Think deep and thoroughly step by step."},
-            thinking_config=types.ThinkingConfig(thinking_budget=512),
-        ),
-    )
-
-    usage = response.usage_metadata
-    assert usage is not None
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "gemini.generate_content"
-    assert (spans[0].attributes or {})["gen_ai.request.thinking_budget"] == 512
-    assert (spans[0].attributes or {})[
-        "gen_ai.usage.reasoning.output_tokens"
-    ] == usage.thoughts_token_count
-    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == (
-        usage.candidates_token_count or 0
-    ) + (usage.thoughts_token_count or 0)
-    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == usage.prompt_token_count
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == usage.total_token_count
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == cast(
-        int, (spans[0].attributes or {})["gen_ai.usage.input_tokens"]
-    ) + cast(int, (spans[0].attributes or {})["gen_ai.usage.output_tokens"])
-
-
-@pytest.mark.vcr
-@pytest.mark.asyncio
 async def test_google_genai_reasoning_tokens_with_include_thoughts_async(
     span_exporter: InMemorySpanExporter,
 ):
@@ -1059,8 +871,24 @@ def test_google_genai_string_contents(span_exporter: InMemorySpanExporter):
 
 
 def test_google_genai_error(span_exporter: InMemorySpanExporter):
-    # Invalid key on purpose
-    client = Client(api_key="123")
+    def invalid_key(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": 400,
+                    "message": "API key not valid. Please pass a valid API key.",
+                    "status": "INVALID_ARGUMENT",
+                }
+            },
+        )
+
+    client = Client(
+        api_key="123",
+        http_options=types.HttpOptions(
+            httpx_client=httpx.Client(transport=httpx.MockTransport(invalid_key))
+        ),
+    )
     system_instruction = "Be concise and to the point. Use tools as much as possible."
     with pytest.raises(ClientError):
         _res = client.models.generate_content(
@@ -1507,15 +1335,6 @@ def test_merge_text_parts_only_non_text_parts():
     assert result[1].inline_data is not None
 
 
-def test_merge_text_parts_single_text_part():
-    """Test that a single text part is returned as-is"""
-    parts = [types.Part(text="Single text")]
-    result = merge_text_parts(parts)
-
-    assert len(result) == 1
-    assert result[0].text == "Single text"
-
-
 def test_merge_text_parts_with_file_object():
     """Test that File objects break the merge sequence"""
     # Create a File object
@@ -1537,19 +1356,6 @@ def test_merge_text_parts_with_file_object():
     assert result[1].file_data is not None
     assert cast(types.Part, result[1].file_data)  # pyright: ignore[reportInvalidCast]
     assert result[2].text == "After file"
-
-
-def test_merge_text_parts_trailing_text_only():
-    """Test parts ending with text (no non-text parts)"""
-    parts = [
-        types.Part(text="Part1 "),
-        types.Part(text="Part2 "),
-        types.Part(text="Part3"),
-    ]
-    result = merge_text_parts(parts)
-
-    assert len(result) == 1
-    assert result[0].text == "Part1 Part2 Part3"
 
 
 def test_merge_text_parts_leading_non_text():

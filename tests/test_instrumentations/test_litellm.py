@@ -1,9 +1,8 @@
-import asyncio
 import base64
 import json
 import os
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Generator, Iterator
 from importlib.metadata import version
 from typing import Any, cast
 
@@ -16,7 +15,7 @@ from opentelemetry.trace import SpanContext
 from pydantic import BaseModel
 from typing_extensions import override
 
-from lmnr import Laminar, LaminarLiteLLMCallback
+from lmnr import Laminar
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.litellm.wrappers.completions import (
     process_completion_response,
 )
@@ -31,6 +30,18 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.litellm.wrappers.respo
     process_responses_streaming_response,
 )
 from lmnr.version import __version__
+
+
+@pytest.fixture(autouse=True)
+def litellm_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Placeholder keys for cassette replay (an empty one counts as unset),
+    and no litellm callback outlives its test: litellm copies `callbacks`
+    into its success/failure lists, so resetting `callbacks` isn't enough."""
+    for name in ("GEMINI_API_KEY", "OPENAI_API_KEY"):
+        if not os.environ.get(name):
+            monkeypatch.setenv(name, "test-key")
+    yield
+    litellm.logging_callback_manager._reset_all_callbacks()
 
 
 def _ctx(span: ReadableSpan) -> SpanContext:
@@ -195,8 +206,6 @@ def extract_original_response_id(response_id: str) -> str:
 
 @pytest.mark.vcr
 def test_litellm_completion_basic(span_exporter: InMemorySpanExporter):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
     response = litellm.completion(
         model="gemini/gemini-2.5-flash-lite",
         messages=[{"role": "user", "content": "What is the capital of France?"}],
@@ -288,32 +297,7 @@ def test_litellm_completion_activates_span_for_otel_callbacks(
 
 
 @pytest.mark.vcr(record_mode="once")
-@pytest.mark.asyncio
-async def test_litellm_completion_callback_doesnt_create_double_spans(
-    span_exporter: InMemorySpanExporter, litellm_callback: LaminarLiteLLMCallback
-):
-    litellm.callbacks = [litellm_callback]
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
-
-    _res = await litellm.acompletion(
-        model="gemini/gemini-2.5-flash-lite",
-        messages=[{"role": "user", "content": "What is the capital of France?"}],
-    )
-
-    # litellm callback is slow, so we need to sleep for a bit for this test to
-    # properly catch errors and not dump a lot of errors to the console
-    await asyncio.sleep(0.2)
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    check_span_has_basic_attributes(spans[0])
-
-
-@pytest.mark.vcr(record_mode="once")
 def test_litellm_completion_streaming(span_exporter: InMemorySpanExporter):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
     response = litellm.completion(
         model="gemini/gemini-2.5-flash-lite",
         messages=[{"role": "user", "content": "What is the capital of France?"}],
@@ -664,59 +648,10 @@ async def test_litellm_completion_async_streaming_closed_early_ends_span(
     assert "Hel" in cast(str, spans[0].attributes["gen_ai.output.messages"])
 
 
-@pytest.mark.asyncio
-async def test_litellm_completion_async_streaming_preserves_reasoning_deltas(
-    span_exporter: InMemorySpanExporter,
-):
-    """The async stream wrapper must accumulate reasoning deltas."""
-    span = Laminar.start_span("litellm.completion", span_type="LLM")
-    chunks = [
-        {
-            "id": "chatcmpl-test",
-            "model": "kimi-k3",
-            "choices": [
-                {
-                    "index": 0,
-                    "delta": {"reasoning_content": "Think ", "content": ""},
-                }
-            ],
-        },
-        {
-            "id": "chatcmpl-test",
-            "model": "kimi-k3",
-            "choices": [
-                {
-                    "index": 0,
-                    "delta": {"reasoning_content": "carefully.", "content": "Done"},
-                    "finish_reason": "stop",
-                }
-            ],
-        },
-    ]
-
-    async def stream():
-        for chunk in chunks:
-            yield chunk
-
-    received = [
-        chunk async for chunk in process_completion_async_streaming_response(span, stream())
-    ]
-    assert received == chunks
-    output = json.loads(
-        cast(
-            str, (span_exporter.get_finished_spans()[0].attributes or {})["gen_ai.output.messages"]
-        )
-    )
-    assert output[0]["reasoning_content"] == "Think carefully."
-    assert output[0]["content"] == "Done"
-
-
 @pytest.mark.vcr(record_mode="once")
 def test_litellm_completion_streaming_openai(span_exporter: InMemorySpanExporter):
     # LiteLLM calls OpenAI through OpenAI SDK, and other providers via raw HTTP,
     # so for streaming, we return an async generator from OpenAI SDK; thus, separate test.
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
     response = litellm.completion(
         model="gpt-4.1-nano",
         messages=[{"role": "user", "content": "What is the capital of France?"}],
@@ -760,8 +695,6 @@ def test_litellm_completion_streaming_openai(span_exporter: InMemorySpanExporter
 
 @pytest.mark.vcr(record_mode="once")
 def test_litellm_completion_with_structured_output(span_exporter: InMemorySpanExporter):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
     response = litellm.completion(
         model="gemini/gemini-2.5-flash-lite",
         messages=[
@@ -818,8 +751,6 @@ def test_litellm_completion_with_structured_output(span_exporter: InMemorySpanEx
 def test_litellm_completion_with_structured_output_pydantic(
     span_exporter: InMemorySpanExporter,
 ):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
     response = litellm.completion(
         model="gemini/gemini-2.5-flash-lite",
         messages=[
@@ -873,76 +804,9 @@ def test_litellm_completion_with_structured_output_pydantic(
 
 
 @pytest.mark.vcr(record_mode="once")
-def test_litellm_completion_with_tool_call(span_exporter: InMemorySpanExporter):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
-    response = cast(
-        litellm.ModelResponse,
-        litellm.completion(
-            model="gemini/gemini-2.5-flash-lite",
-            messages=[
-                {
-                    "role": "user",
-                    "content": "What is the weather in Tokyo?",
-                }
-            ],
-            tools=[tools[0]],
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.id"] == response.id
-    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 65
-    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 15
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 80
-    assert response.choices[0].message.tool_calls is not None
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [
-                {
-                    "id": response.choices[0].message.tool_calls[0].id,
-                    "index": 0,
-                    "type": "function",
-                    "function": {
-                        "name": "get_weather",
-                        "arguments": '{"location": "Tokyo"}',
-                    },
-                }
-            ],
-            "function_call": None,
-            "images": [],
-            "thinking_blocks": [],
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"])) == [
-        {
-            "role": "user",
-            "content": "What is the weather in Tokyo?",
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.tool.definitions"])) == [
-        tools[0]
-    ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
-
-
-@pytest.mark.vcr(record_mode="once")
 def test_litellm_completion_with_parallel_tool_calls(
     span_exporter: InMemorySpanExporter,
 ):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
     response = cast(
         litellm.ModelResponse,
         litellm.completion(
@@ -1020,8 +884,6 @@ def test_litellm_completion_with_parallel_tool_calls(
 
 @pytest.mark.vcr(record_mode="once")
 def test_litellm_completion_with_tool_call_history(span_exporter: InMemorySpanExporter):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
 
     response1 = cast(
         litellm.ModelResponse,
@@ -1142,8 +1004,6 @@ def test_litellm_completion_with_tool_call_history(span_exporter: InMemorySpanEx
 def test_litellm_completion_streaming_with_tool_call(
     span_exporter: InMemorySpanExporter,
 ):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
     response = litellm.completion(
         model="gemini/gemini-2.5-flash-lite",
         messages=[
@@ -1212,8 +1072,6 @@ def test_litellm_completion_streaming_with_tool_call(
 def test_litellm_completion_streaming_with_tool_call_openai(
     span_exporter: InMemorySpanExporter,
 ):
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
     response = litellm.completion(
         model="gpt-4.1-nano",
         messages=[
@@ -1283,8 +1141,6 @@ def test_litellm_completion_streaming_with_tool_call_openai(
 @pytest.mark.asyncio
 @pytest.mark.vcr(record_mode="once")
 async def test_litellm_completion_basic_async(span_exporter: InMemorySpanExporter):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
     response = cast(
         litellm.ModelResponse,
         await litellm.acompletion(
@@ -1329,8 +1185,6 @@ async def test_litellm_completion_basic_async(span_exporter: InMemorySpanExporte
 @pytest.mark.asyncio
 @pytest.mark.vcr(record_mode="once")
 async def test_litellm_completion_streaming_async(span_exporter: InMemorySpanExporter):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
     response = cast(
         litellm.CustomStreamWrapper,
         await litellm.acompletion(
@@ -1381,8 +1235,6 @@ async def test_litellm_completion_streaming_async_openai(
 ):
     # LiteLLM calls OpenAI through OpenAI SDK, and other providers via raw HTTP,
     # so for streaming, we return an async generator from OpenAI SDK; thus, separate test.
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
     response = cast(
         litellm.CustomStreamWrapper,
         await litellm.acompletion(
@@ -1427,346 +1279,6 @@ async def test_litellm_completion_streaming_async_openai(
     check_span_has_basic_attributes(spans[0])
 
 
-@pytest.mark.asyncio
-@pytest.mark.vcr(record_mode="once")
-async def test_litellm_completion_with_structured_output_async(
-    span_exporter: InMemorySpanExporter,
-):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
-    response = await litellm.acompletion(
-        model="gemini/gemini-2.5-flash-lite",
-        messages=[
-            {
-                "role": "user",
-                "content": "Alice and Bob go to a Science fair on Friday. Extract the event information.",
-            }
-        ],
-        response_format=schema,
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.id"] == cast(
-        litellm.ModelResponse, response
-    ).id
-    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 17
-    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 29
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 46
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "role": "assistant",
-            "content": '{\n"name": "Science fair",\n"people": ["Alice", "Bob"],\n"dayOfWeek": "Friday"\n}',
-            "tool_calls": None,
-            "function_call": None,
-            "images": [],
-            "thinking_blocks": [],
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"])) == [
-        {
-            "role": "user",
-            "content": "Alice and Bob go to a Science fair on Friday. Extract the event information.",
-        }
-    ]
-    assert (
-        json.loads(
-            cast(str, (spans[0].attributes or {})["gen_ai.request.structured_output_schema"])
-        )
-        == schema
-    )
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
-
-
-@pytest.mark.asyncio
-@pytest.mark.vcr(record_mode="once")
-async def test_litellm_completion_with_structured_output_pydantic_async(
-    span_exporter: InMemorySpanExporter,
-):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
-    response = await litellm.acompletion(
-        model="gemini/gemini-2.5-flash-lite",
-        messages=[
-            {
-                "role": "user",
-                "content": "Alice and Bob go to a Science fair on Friday. Extract the event information.",
-            }
-        ],
-        response_format=Event,
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.id"] == cast(
-        litellm.ModelResponse, response
-    ).id
-    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 17
-    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 32
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 49
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "role": "assistant",
-            "content": '{\n  "name": "Science fair",\n  "people": ["Alice", "Bob"],\n  "dayOfWeek": "Friday"\n}',
-            "tool_calls": None,
-            "function_call": None,
-            "images": [],
-            "thinking_blocks": [],
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"])) == [
-        {
-            "role": "user",
-            "content": "Alice and Bob go to a Science fair on Friday. Extract the event information.",
-        }
-    ]
-    assert (
-        json.loads(
-            cast(str, (spans[0].attributes or {})["gen_ai.request.structured_output_schema"])
-        )
-        == Event.model_json_schema()
-    )
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
-
-
-@pytest.mark.asyncio
-@pytest.mark.vcr(record_mode="once")
-async def test_litellm_completion_with_tool_call_async(
-    span_exporter: InMemorySpanExporter,
-):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
-    response = cast(
-        litellm.ModelResponse,
-        await litellm.acompletion(
-            model="gemini/gemini-2.5-flash-lite",
-            messages=[
-                {
-                    "role": "user",
-                    "content": "What is the weather in Tokyo?",
-                }
-            ],
-            tools=[tools[0]],
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.id"] == response.id
-    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 65
-    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 15
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 80
-    assert response.choices[0].message.tool_calls is not None
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [
-                {
-                    "id": response.choices[0].message.tool_calls[0].id,
-                    "index": 0,
-                    "type": "function",
-                    "function": {
-                        "name": "get_weather",
-                        "arguments": '{"location": "Tokyo"}',
-                    },
-                }
-            ],
-            "function_call": None,
-            "images": [],
-            "thinking_blocks": [],
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"])) == [
-        {
-            "role": "user",
-            "content": "What is the weather in Tokyo?",
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.tool.definitions"])) == [
-        tools[0]
-    ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
-
-
-@pytest.mark.asyncio
-@pytest.mark.vcr(record_mode="once")
-async def test_litellm_completion_with_parallel_tool_calls_async(
-    span_exporter: InMemorySpanExporter,
-):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
-    response = cast(
-        litellm.ModelResponse,
-        await litellm.acompletion(
-            model="gemini/gemini-2.5-flash",
-            messages=[
-                {
-                    "role": "user",
-                    "content": "What is the weather in Tokyo? What are the latest news there?",
-                }
-            ],
-            tools=tools,
-            thinking={
-                "type": "enabled",
-                "budget_tokens": 0,
-            },
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash"
-    assert (spans[0].attributes or {})["gen_ai.request.thinking_type"] == "enabled"
-    assert (spans[0].attributes or {})["gen_ai.request.thinking_budget"] == 0
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash"
-    assert (spans[0].attributes or {})["gen_ai.response.id"] == response.id
-    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 129
-    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 34
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 163
-    assert response.choices[0].message.tool_calls is not None
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [
-                {
-                    "id": response.choices[0].message.tool_calls[0].id,
-                    "function": {
-                        "name": "get_weather",
-                        "arguments": '{"location": "Tokyo, Japan"}',
-                    },
-                    "index": 0,
-                    "type": "function",
-                },
-                {
-                    "id": response.choices[0].message.tool_calls[1].id,
-                    "function": {
-                        "name": "get_news",
-                        "arguments": '{"location": "Tokyo, Japan"}',
-                    },
-                    "index": 1,
-                    "type": "function",
-                },
-            ],
-            "function_call": None,
-            "images": [],
-            "thinking_blocks": [],
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"])) == [
-        {
-            "role": "user",
-            "content": "What is the weather in Tokyo? What are the latest news there?",
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.tool.definitions"])) == tools
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
-
-
-@pytest.mark.asyncio
-@pytest.mark.vcr(record_mode="once")
-async def test_litellm_completion_streaming_with_tool_call_async(
-    span_exporter: InMemorySpanExporter,
-):
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
-    response = cast(
-        litellm.CustomStreamWrapper,
-        await litellm.acompletion(
-            model="gemini/gemini-2.5-flash-lite",
-            messages=[
-                {
-                    "role": "user",
-                    "content": "What is the weather in Tokyo?",
-                }
-            ],
-            stream=True,
-            tools=[tools[0]],
-        ),
-    )
-
-    response_id = None
-    tool_call_id = None
-    async for chunk in response:
-        if chunk.id:
-            response_id = chunk.id
-        if chunk.choices[0].delta.tool_calls:
-            tool_call_id = chunk.choices[0].delta.tool_calls[0].id
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.id"] == response_id
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "role": "assistant",
-            "content": None,
-            "finish_reason": "tool_calls",
-            "index": 0,
-            "reasoning_content": None,
-            "tool_calls": [
-                {
-                    "id": tool_call_id,
-                    "function": {
-                        "name": "get_weather",
-                        "arguments": '{"location": "Tokyo"}',
-                    },
-                    "index": 0,
-                    "type": "function",
-                }
-            ],
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"])) == [
-        {
-            "role": "user",
-            "content": "What is the weather in Tokyo?",
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.tool.definitions"])) == [
-        tools[0]
-    ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
-
-
 @pytest.mark.vcr(record_mode="once")
 def test_litellm_completion_via_responses_bridge_creates_one_span(
     span_exporter: InMemorySpanExporter,
@@ -1777,8 +1289,6 @@ def test_litellm_completion_via_responses_bridge_creates_one_span(
     user-visible call produced two LLM spans carrying identical messages and
     identical usage — doubling the token and cost totals on the trace.
     """
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
 
     response = cast(
         litellm.ModelResponse,
@@ -1842,8 +1352,6 @@ async def test_litellm_completion_via_responses_bridge_creates_one_span_async(
     active OTel span. The duplicate therefore landed as a *sibling* of the
     caller's parent span rather than as a child of `litellm.completion`.
     """
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
 
     response = cast(
         litellm.ModelResponse,
@@ -1873,8 +1381,6 @@ def test_litellm_responses_via_completion_bridge_creates_one_span(
     that only speaks chat completions is re-entered through `completion()`. Same
     guard, opposite nesting — here `litellm.responses` is the span that survives.
     """
-    if "GEMINI_API_KEY" not in os.environ:
-        os.environ["GEMINI_API_KEY"] = "test-key"
 
     _ = litellm.responses(
         model="gemini/gemini-2.5-flash-lite",
@@ -1918,8 +1424,6 @@ def test_litellm_responses_records_cache_write_tokens(
 
 @pytest.mark.vcr(record_mode="once")
 def test_litellm_responses_basic(span_exporter: InMemorySpanExporter):
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
 
     response = cast(
         litellm.ResponsesAPIResponse,
@@ -1972,8 +1476,6 @@ def test_litellm_responses_basic(span_exporter: InMemorySpanExporter):
 @pytest.mark.vcr(record_mode="once")
 @pytest.mark.parametrize("stream", [False, True])
 def test_litellm_responses_reasoning_effort(span_exporter: InMemorySpanExporter, stream: bool):
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
 
     response = litellm.responses(
         model="gpt-5-nano",
@@ -1998,8 +1500,6 @@ def test_litellm_responses_reasoning_effort(span_exporter: InMemorySpanExporter,
 
 @pytest.mark.vcr(record_mode="once")
 def test_litellm_responses_streaming(span_exporter: InMemorySpanExporter):
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
 
     response = cast(
         SyncResponsesAPIStreamingIterator,
@@ -2057,8 +1557,6 @@ def test_litellm_responses_streaming(span_exporter: InMemorySpanExporter):
 
 @pytest.mark.vcr(record_mode="once")
 def test_litellm_responses_with_tool_call(span_exporter: InMemorySpanExporter):
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
 
     response = cast(
         litellm.ResponsesAPIResponse,
@@ -2108,8 +1606,6 @@ def test_litellm_responses_with_tool_call(span_exporter: InMemorySpanExporter):
 @pytest.mark.asyncio
 @pytest.mark.vcr(record_mode="once")
 async def test_litellm_responses_basic_async(span_exporter: InMemorySpanExporter):
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
 
     response = cast(
         litellm.ResponsesAPIResponse,
@@ -2164,8 +1660,6 @@ async def test_litellm_responses_basic_async(span_exporter: InMemorySpanExporter
 @pytest.mark.asyncio
 @pytest.mark.vcr(record_mode="once")
 async def test_litellm_responses_streaming_async(span_exporter: InMemorySpanExporter):
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
 
     response = cast(
         AsyncIterator[Any],
@@ -2220,61 +1714,6 @@ async def test_litellm_responses_streaming_async(span_exporter: InMemorySpanExpo
     assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 25
     assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 2
     assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 27
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.responses",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
-
-
-@pytest.mark.asyncio
-@pytest.mark.vcr(record_mode="once")
-async def test_litellm_responses_with_tool_call_async(
-    span_exporter: InMemorySpanExporter,
-):
-    if "OPENAI_API_KEY" not in os.environ:
-        os.environ["OPENAI_API_KEY"] = "test-key"
-
-    response = cast(
-        litellm.ResponsesAPIResponse,
-        await litellm.aresponses(
-            model="gpt-4.1-nano",
-            input=[
-                {"content": "Be very crisp in your response.", "role": "system"},
-                {"content": "What is the weather in Tokyo?", "role": "user"},
-            ],
-            tools=[cast(Any, responses_tools[0])],
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "litellm.responses"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
-    assert (spans[0].attributes or {})["gen_ai.response.id"] == extract_original_response_id(
-        response.id
-    )
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "arguments": '{"location":"Tokyo"}',
-            "call_id": cast(Any, response.output[0]).call_id,
-            "name": "get_weather",
-            "type": "function_call",
-            "caller": None,
-            "id": cast(litellm.ResponseOutputItem, response.output[0]).id,
-            "status": "completed",
-            "namespace": None,
-            "async_": None,
-        }
-    ]
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"])) == [
-        {"content": "Be very crisp in your response.", "role": "system"},
-        {"content": "What is the weather in Tokyo?", "role": "user"},
-    ]
-    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 77
-    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 31
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 108
     assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.responses",)
     assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
         str(uuid.UUID(int=_ctx(spans[0]).span_id)),

@@ -444,11 +444,10 @@ def test_chat_reasoning(
 def test_chat_exception(
     instrumentor: OpenAIInstrumentor,
     span_exporter: InMemorySpanExporter,
-    openai_client: OpenAI,
+    unauthorized_openai_client: OpenAI,
 ):
-    openai_client.api_key = "invalid"
     with pytest.raises(AuthenticationError):
-        _ = openai_client.chat.completions.create(
+        _ = unauthorized_openai_client.chat.completions.create(
             model="gpt-3.5-turbo",
             messages=[{"role": "user", "content": "Tell me a joke about opentelemetry"}],
         )
@@ -485,11 +484,10 @@ def test_chat_exception(
 async def test_chat_async_exception(
     instrumentor: OpenAIInstrumentor,
     span_exporter: InMemorySpanExporter,
-    async_openai_client: AsyncOpenAI,
+    unauthorized_async_openai_client: AsyncOpenAI,
 ):
-    async_openai_client.api_key = "invalid"
     with pytest.raises(AuthenticationError):
-        _ = await async_openai_client.chat.completions.create(
+        _ = await unauthorized_async_openai_client.chat.completions.create(
             model="gpt-3.5-turbo",
             messages=[{"role": "user", "content": "Tell me a joke about opentelemetry"}],
         )
@@ -520,49 +518,6 @@ async def test_chat_async_exception(
     assert "openai.AuthenticationError" in cast(str, event_attributes["exception.stacktrace"])
     assert "Incorrect API key provided" in cast(str, event_attributes["exception.stacktrace"])
     assert attributes.get("error.type") == "AuthenticationError"
-
-
-@pytest.mark.vcr
-def test_chat_streaming_not_consumed(
-    instrumentor: OpenAIInstrumentor,
-    span_exporter: InMemorySpanExporter,
-    openai_client: OpenAI,
-):
-    """Test that streaming responses are properly instrumented even when not consumed"""
-
-    # Create streaming response but don't consume it
-    response = openai_client.chat.completions.create(
-        model="gpt-3.5-turbo",
-        messages=[{"role": "user", "content": "Tell me a joke about opentelemetry"}],
-        stream=True,
-    )
-
-    # Don't consume the response - this should still create proper traces and metrics
-    del response
-
-    # Force garbage collection to trigger cleanup
-    import gc
-
-    _ = gc.collect()
-
-    spans = span_exporter.get_finished_spans()
-
-    assert len(spans) == 1
-    open_ai_span = spans[0]
-    attributes = open_ai_span.attributes or {}
-    assert open_ai_span.name == "openai.chat"
-
-    # Verify span was properly closed
-    assert open_ai_span.status.status_code == StatusCode.OK
-    assert open_ai_span.end_time is not None
-    assert (open_ai_span.end_time or 0) > (open_ai_span.start_time or 0)
-
-    assert attributes.get("gen_ai.request.model") == "gpt-3.5-turbo"
-    assert attributes.get("llm.is_streaming") is True
-
-    input_messages = json.loads(cast(str, attributes["gen_ai.input.messages"]))
-    assert input_messages[0]["content"] == "Tell me a joke about opentelemetry"
-    assert input_messages[0]["role"] == "user"
 
 
 @pytest.mark.vcr
@@ -691,6 +646,15 @@ def test_chat_streaming_memory_leak_prevention(
     assert span.name == "openai.chat"
     assert span.status.status_code == StatusCode.OK
     assert span.end_time is not None
+    assert (span.end_time or 0) > (span.start_time or 0)
+    attributes = span.attributes or {}
+    assert attributes.get("gen_ai.request.model") == "gpt-3.5-turbo"
+    assert attributes.get("llm.is_streaming") is True
+    input_messages = json.loads(cast(str, attributes["gen_ai.input.messages"]))
+    assert input_messages[0] == {
+        "role": "user",
+        "content": "Tell me a joke about opentelemetry",
+    }
 
 
 def _unindexed_tool_call_stream() -> bytes:

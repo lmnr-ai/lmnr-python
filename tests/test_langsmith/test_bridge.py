@@ -7,13 +7,11 @@ instead of sent (`langsmith`).
 
 from __future__ import annotations
 
+import atexit
 import json
 import re
-import subprocess
-import sys
 import uuid
-from collections.abc import Generator, Iterator
-from pathlib import Path
+from collections.abc import Callable, Generator, Iterator
 from typing import Any
 
 import pytest
@@ -383,66 +381,42 @@ def test_open_runs_are_recorded_as_incomplete_at_shutdown(
     assert len(laminar.spans()) == 2
 
 
-_EXIT_CHILD = """
-from langsmith import traceable, tracing_context
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
-
-from lmnr.opentelemetry_lib.bridges import BridgeContext
-from lmnr.opentelemetry_lib.bridges.langsmith import LangSmithBridge
-from lmnr.opentelemetry_lib.tracing.processor import LaminarSpanProcessor
-from tests.test_langsmith.conftest import LangSmith
-
-
-class PrintExporter(SpanExporter):
-    def export(self, spans):
-        for span in spans:
-            incomplete = (span.attributes or {}).get("langsmith.run.incomplete", False)
-            print("exported", span.name, incomplete, flush=True)
-        return SpanExportResult.SUCCESS
-
-
-processor = LaminarSpanProcessor(api_key="test", exporter=PrintExporter(), disable_batch=True)
-provider = TracerProvider()
-provider.add_span_processor(processor)
-assert LangSmithBridge().install(BridgeContext(span_processor=processor, tracer_provider=provider))
-langsmith = LangSmith()
-
-
-@traceable(run_type="tool")
-def lookup():
-    return "found"
-
-
-@traceable(name="agent")
-def agent():
-    lookup()
-    yield 1
-    yield 2
-
-
-with tracing_context(enabled=True, client=langsmith.client):
-    steps = agent()
-    next(steps)
-print("exiting", flush=True)
-"""
-
-
-def test_open_runs_are_recorded_as_incomplete_at_exit() -> None:
+def test_open_runs_are_recorded_as_incomplete_at_exit(
+    laminar: Laminar, langsmith: LangSmith, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # The consumer stops early and the process exits normally: the `atexit`
-    # hook records the generator's run, which never ended.
-    root = Path(__file__).parents[2]
-    result = subprocess.run(
-        [sys.executable, "-c", _EXIT_CHILD],
-        check=False,
-        cwd=root,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [
-        "exported lookup False",
-        "exiting",
-        "exported agent True",
-    ]
+    # hook `install` registers records the generator's run, which never ended.
+    hooks: list[Callable[[], None]] = []
+    monkeypatch.setattr(atexit, "register", hooks.append)
+
+    def unregister(fn: Callable[[], None]) -> None:
+        if fn in hooks:
+            hooks.remove(fn)
+
+    monkeypatch.setattr(atexit, "unregister", unregister)
+    bridge = LangSmithBridge()
+    assert bridge.install(laminar.context)
+    try:
+
+        @traceable(run_type="tool")
+        def lookup() -> str:
+            return "found"
+
+        @traceable(name="agent")
+        def agent() -> Generator[int, None, None]:
+            _ = lookup()
+            yield 1
+            yield 2
+
+        with tracing_context(enabled=True, client=langsmith.client):
+            steps = agent()
+            _ = next(steps)
+        assert [s.name for s in laminar.spans()] == ["lookup"]
+
+        (exit_hook,) = hooks
+        exit_hook()
+        assert dict(laminar.span("agent").attributes or {})["langsmith.run.incomplete"] is True
+        assert "langsmith.run.incomplete" not in dict(laminar.span("lookup").attributes or {})
+    finally:
+        bridge.uninstall()
+    assert hooks == []

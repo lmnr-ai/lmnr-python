@@ -91,7 +91,6 @@ def test_anthropic_message_create_legacy(
 
     anthropic_span = spans[0]
     attributes = anthropic_span.attributes or {}
-    attributes = anthropic_span.attributes or {}
 
     # Verify input messages in new format
     input_messages = json.loads(cast(str, attributes["gen_ai.input.messages"]))

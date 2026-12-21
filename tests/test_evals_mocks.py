@@ -25,14 +25,18 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+from _net import IS_LINUX
 
 from lmnr.evals import AgentContext, Case, EvalConfigError, VerifyContext, layer, relay
 from lmnr.evals.context import HttpResponse, Secrets, relay_http
 from lmnr.evals.describe import describe
+from lmnr.evals.describe import main as describe_main
 from lmnr.evals.layer import LaminarLayer
 from lmnr.evals.mocks import host
 from lmnr.evals.mocks.server import MockServer, StartupError, http_server
 from lmnr.evals.runner import find_runner, load_module
+
+pytestmark = pytest.mark.usefixtures("isolated_eval_imports")
 
 SPEC_DIR = Path(__file__).resolve().parent.parent / "spec" / "lmnr-mock"
 TOKEN = "t" * 32
@@ -134,11 +138,7 @@ def evals_root(tmp_path: Path):
     eval_path = root / "refunds" / "agent" / "eval.py"
     eval_path.parent.mkdir(parents=True)
     _ = eval_path.write_text(textwrap.dedent(HANDLERS))
-    saved_path, saved_modules = list(sys.path), set(sys.modules)
-    yield root
-    sys.path[:] = saved_path
-    for name in set(sys.modules) - saved_modules:
-        del sys.modules[name]
+    return root
 
 
 def make_case(tmp_path: Path) -> Case:
@@ -449,7 +449,7 @@ def test_concurrent_calls_are_serialized(evals_root: Path, tmp_path: Path):
     state of every call before it."""
     server = server_for(evals_root, make_case(tmp_path))
     httpd = http_server(server)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True).start()
     url = f"http://127.0.0.1:{httpd.server_address[1]}/_lmnr/v1/{TOKEN}/fn/counter.next"
 
     def one(_: int) -> dict[str, Any]:
@@ -464,6 +464,7 @@ def test_concurrent_calls_are_serialized(evals_root: Path, tmp_path: Path):
             values = list(pool.map(one, range(64)))
     finally:
         httpd.shutdown()
+        httpd.server_close()
     assert sorted(v["index"] for v in values) == list(range(64))
     assert all(v["n"] == v["index"] + 1 == v["earlier"] + 1 for v in values)
     assert [c["index"] for c in server.calls] == list(range(64))
@@ -795,16 +796,13 @@ def test_describe_lists_mocks_and_the_layer(evals_root: Path):
     ) in text
 
 
-def test_describe_cli_takes_the_layer_requirement(evals_root: Path):
+def test_describe_cli_takes_the_layer_requirement(
+    evals_root: Path, capsys: pytest.CaptureFixture[str]
+):
     path = evals_root / "refunds" / "agent" / "eval.py"
     spec = "lmnr @ git+https://github.com/lmnr-ai/lmnr-python@feat/x"
-    out = subprocess.run(
-        [sys.executable, "-m", "lmnr.evals.describe", str(path), f"--layer-lmnr={spec}"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    result = json.loads(out.stdout)
+    assert describe_main([str(path), f"--layer-lmnr={spec}"]) == 0
+    result = json.loads(capsys.readouterr().out)
     assert result["laminar_layer"]["lmnr"] == spec
     text = result["images"]["refunds-evals"]["dockerfile_text"]
     assert "apt-get install -y --no-install-recommends git" in text
@@ -887,13 +885,15 @@ def test_lifecycle_in_a_container_like_shell(evals_root: Path, tmp_path: Path, h
         # The uploaded files are gone before setup.
         temp = next(c.split()[-1] for c in env.commands if c.startswith("mkdir -m 700 "))
         assert not Path(temp).exists()
-        # The process: named `relay`, nothing telling in its arguments.
-        comm = Path(f"/proc/{running.pid}/comm").read_text().strip()
-        args = Path(f"/proc/{running.pid}/cmdline").read_bytes().split(b"\0")
-        after_script = b" ".join(args[args.index(relay.__file__.encode()) + 1 :]).decode()
-        assert comm == "relay"
-        assert after_script.startswith("serve /tmp/.")
-        assert not any(word in after_script for word in FORBIDDEN), after_script
+        # The process: named `relay`, nothing telling in its arguments (Linux:
+        # `/proc` and `prctl`, which is where the relay runs).
+        if IS_LINUX:
+            comm = Path(f"/proc/{running.pid}/comm").read_text().strip()
+            args = Path(f"/proc/{running.pid}/cmdline").read_bytes().split(b"\0")
+            after_script = b" ".join(args[args.index(relay.__file__.encode()) + 1 :]).decode()
+            assert comm == "relay"
+            assert after_script.startswith("serve /tmp/.")
+            assert not any(word in after_script for word in FORBIDDEN), after_script
 
         url = running.env["LMNR_MOCK_URL"]
         assert url.startswith("http://127.0.0.1:") and len(url.rsplit("/", 1)[1]) == 32

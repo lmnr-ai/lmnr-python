@@ -56,8 +56,9 @@ class FakeBraintrust:
 
         self.server: ThreadingHTTPServer = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url: str = f"http://127.0.0.1:{self.server.server_address[1]}"
+        # Polls every 10 ms: the default 0.5 s makes each `shutdown()` that slow.
         self._thread: threading.Thread = threading.Thread(
-            target=self.server.serve_forever, daemon=True
+            target=self.server.serve_forever, args=(0.01,), daemon=True
         )
         self._thread.start()
 

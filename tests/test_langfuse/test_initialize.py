@@ -22,21 +22,11 @@ from lmnr.opentelemetry_lib.tracing.context import set_inherit_global_context
 from lmnr.opentelemetry_lib.tracing.instruments import Instruments
 from lmnr.sdk.laminar import Laminar
 
-# Class state `initialize` sets; restored after each test.
-_LAMINAR_STATE = (
-    "_Laminar__initialized",
-    "_Laminar__project_api_key",
-    "_Laminar__base_http_url",
-    "_Laminar__global_metadata",
-    "_Laminar__base_url_for_debug",
-    "_Laminar__http_port_for_debug",
-)
-
 
 @pytest.fixture
-def init_tracing(monkeypatch: pytest.MonkeyPatch) -> Generator[MagicMock, None, None]:
-    for name in _LAMINAR_STATE:
-        monkeypatch.setattr(Laminar, name, getattr(Laminar, name, None))
+def init_tracing(
+    monkeypatch: pytest.MonkeyPatch, laminar_state: None
+) -> Generator[MagicMock, None, None]:
     monkeypatch.setattr(Laminar, "_Laminar__initialized", False)
     LangfuseResourceManager._instances.clear()
     with patch("lmnr.sdk.laminar.init_tracing") as mock:

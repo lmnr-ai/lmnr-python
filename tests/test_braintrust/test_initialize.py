@@ -18,20 +18,11 @@ from lmnr.opentelemetry_lib.tracing import context as laminar_context
 from lmnr.opentelemetry_lib.tracing.instruments import Instruments
 from lmnr.sdk.laminar import Laminar
 
-_LAMINAR_STATE = (
-    "_Laminar__initialized",
-    "_Laminar__project_api_key",
-    "_Laminar__base_http_url",
-    "_Laminar__global_metadata",
-    "_Laminar__base_url_for_debug",
-    "_Laminar__http_port_for_debug",
-)
-
 
 @pytest.fixture
-def init_tracing(monkeypatch: pytest.MonkeyPatch) -> Generator[MagicMock, None, None]:
-    for name in _LAMINAR_STATE:
-        monkeypatch.setattr(Laminar, name, getattr(Laminar, name, None))
+def init_tracing(
+    monkeypatch: pytest.MonkeyPatch, laminar_state: None
+) -> Generator[MagicMock, None, None]:
     monkeypatch.setattr(Laminar, "_Laminar__initialized", False)
     with patch("lmnr.sdk.laminar.init_tracing") as mock:
         yield mock

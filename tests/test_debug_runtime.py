@@ -42,6 +42,17 @@ from lmnr.sdk.log import get_default_logger
 from lmnr.sdk.types import DebugContext, LaminarSpanContext
 
 
+@pytest.fixture(autouse=True)
+def isolated_debug_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, laminar_state: None):
+    """`_init_debug_runtime` registers an atexit hook that prints `LMNR_DEBUG_RUN`
+    and writes `.lmnr/debug-session.json` in the cwd (read back by the next run),
+    and stamps `rollout.session_id` into Laminar's global metadata. Keep all of
+    that inside the test."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(atexit, "register", lambda fn, *a, **k: fn)  # pyright: ignore[reportUnknownLambdaType]
+    monkeypatch.setattr(atexit, "unregister", lambda fn: None)  # pyright: ignore[reportUnknownLambdaType]
+
+
 @pytest.fixture
 def no_browser(monkeypatch: pytest.MonkeyPatch):
     """Prevent _init_debug_runtime from opening a browser tab during tests."""

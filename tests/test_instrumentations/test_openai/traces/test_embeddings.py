@@ -158,11 +158,10 @@ async def test_async_embeddings_context_propagation(
 def test_embeddings_exception(
     instrumentor: OpenAIInstrumentor,
     span_exporter: InMemorySpanExporter,
-    openai_client: OpenAI,
+    unauthorized_openai_client: OpenAI,
 ):
-    openai_client.api_key = "invalid"
     with pytest.raises(AuthenticationError):
-        _ = openai_client.embeddings.create(
+        _ = unauthorized_openai_client.embeddings.create(
             input="Tell me a joke about opentelemetry",
             model="text-embedding-ada-002",
         )
@@ -187,11 +186,10 @@ def test_embeddings_exception(
 async def test_async_embeddings_exception(
     instrumentor: OpenAIInstrumentor,
     span_exporter: InMemorySpanExporter,
-    async_openai_client: AsyncOpenAI,
+    unauthorized_async_openai_client: AsyncOpenAI,
 ):
-    async_openai_client.api_key = "invalid"
     with pytest.raises(AuthenticationError):
-        _ = await async_openai_client.embeddings.create(
+        _ = await unauthorized_async_openai_client.embeddings.create(
             input="Tell me a joke about opentelemetry",
             model="text-embedding-ada-002",
         )

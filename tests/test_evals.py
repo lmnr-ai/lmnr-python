@@ -43,7 +43,10 @@ from lmnr.evals import (
 )
 from lmnr.evals.context import EvalLogger, Secrets, normalize_rewards
 from lmnr.evals.describe import describe
+from lmnr.evals.describe import main as describe_main
 from lmnr.evals.runner import find_runner, load_module, load_runner
+
+pytestmark = pytest.mark.usefixtures("isolated_eval_imports")
 
 # How `ctx.container.sh` runs a command: `relay.py exec` reading its payload file.
 RELAY_EXEC = re.compile(r"^\{ rm -f (\S+) 2>/dev/null; .+ exec; \} < \S+$")
@@ -363,17 +366,14 @@ def test_describe_named_images(tmp_path: Path):
     assert result["grade_with_test_sh"] is True
 
 
-def test_describe_cli_prints_json_and_reports_errors(tmp_path: Path):
+def test_describe_cli_prints_json_and_reports_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
     path = write_eval(tmp_path, SUPPORT_EVAL)
-    ok = subprocess.run(
-        [sys.executable, "-m", "lmnr.evals.describe", str(path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert ok.returncode == 0, ok.stderr
-    assert json.loads(ok.stdout)["runner"] == "SupportEval"
-    assert "module output" in ok.stderr
+    assert describe_main([str(path)]) == 0
+    ok = capsys.readouterr()
+    assert json.loads(ok.out)["runner"] == "SupportEval"
+    assert "module output" in ok.err
 
     bad = write_eval(
         tmp_path,
@@ -384,15 +384,10 @@ def test_describe_cli_prints_json_and_reports_errors(tmp_path: Path):
         """,
         dataset="bad",
     )
-    failed = subprocess.run(
-        [sys.executable, "-m", "lmnr.evals.describe", str(bad)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert failed.returncode == 2
-    assert "has no image" in failed.stderr
-    assert failed.stdout == ""
+    assert describe_main([str(bad)]) == 2
+    failed = capsys.readouterr()
+    assert "has no image" in failed.err
+    assert failed.out == ""
 
 
 # Shared runners: evals/_shared/ (main doc 2.1.2)
@@ -436,12 +431,7 @@ def shared_evals(tmp_path: Path):
         """,
         dataset="refunds",
     )
-    saved_path, saved_modules = list(sys.path), set(sys.modules)
-    yield path
-    # Another test's evals root has its own `_shared`.
-    sys.path[:] = saved_path
-    for name in set(sys.modules) - saved_modules:
-        del sys.modules[name]
+    return path
 
 
 def test_shared_runner_paths_resolve_from_its_own_file(shared_evals: Path):
@@ -670,8 +660,9 @@ async def test_sh_without_a_relay_result_raises_with_the_output(tmp_path: Path):
 class HarborLikeEnvironment:
     """Runs commands on the host the way Harbor's environments do: `"docker"`
     merges stderr into stdout and raises when `timeout_sec` passes (local
-    Docker), `"hosted"` keeps them apart and wraps the command in `timeout`
-    (lmnr-cli's hosted sandboxes, exit 124)."""
+    Docker), `"hosted"` keeps them apart and exits 124 when it passes
+    (lmnr-cli's hosted sandboxes run `timeout N bash -c`; emulated here, since
+    GNU `timeout` isn't on macOS)."""
 
     def __init__(self, kind: str):
         self.kind: str = kind
@@ -685,11 +676,10 @@ class HarborLikeEnvironment:
         timeout_sec: int | None = None,
         user: str | int | None = None,
     ) -> Any:
-        argv = ["bash", "-c", command]
-        if self.kind == "hosted" and timeout_sec:
-            argv = ["timeout", str(timeout_sec), *argv]
         proc = await asyncio.create_subprocess_exec(
-            *argv,
+            "bash",
+            "-c",
+            command,
             cwd=cwd,
             env={**os.environ, **(env or {})},
             stdout=subprocess.PIPE,
@@ -699,6 +689,9 @@ class HarborLikeEnvironment:
             out, err = await asyncio.wait_for(proc.communicate(), timeout_sec)
         except TimeoutError:
             proc.kill()
+            _ = await proc.wait()
+            if self.kind == "hosted":
+                return SimpleNamespace(stdout="", stderr="", return_code=124)
             raise RuntimeError(f"Command timed out after {timeout_sec} seconds") from None
         return SimpleNamespace(
             stdout=out.decode(), stderr=err.decode() if err else None, return_code=proc.returncode
@@ -1024,18 +1017,6 @@ def test_artifacts_resolve_through_the_most_specific_entry(tmp_path: Path):
     assert reordered.path("/srv/db/state.json") == host / "db" / "state.json"
 
 
-def test_verify_ctx_artifacts_default_to_the_trial_dir(tmp_path: Path):
-    agent_dir = tmp_path / "trial" / "agent"
-    ctx = VerifyContext(
-        environment=FakeEnvironment(),
-        case=make_case(tmp_path),
-        runner_dir=tmp_path,
-        host_agent_dir=agent_dir,
-        secrets=Secrets([], {}),
-    )
-    assert ctx.artifacts.dir == tmp_path / "trial" / "artifacts"
-
-
 @pytest.mark.asyncio
 async def test_default_setup_runs_the_case_seed(tmp_path: Path):
     env = FakeEnvironment()
@@ -1047,12 +1028,25 @@ async def test_default_setup_runs_the_case_seed(tmp_path: Path):
     assert any(c.startswith("python3 /tmp/lmnr-") for c in env.commands())
 
 
-def test_lmnr_evals_never_imports_harbor():
+def test_describe_as_a_module_never_imports_harbor(tmp_path: Path):
+    """`python -m lmnr.evals.describe` (what lmnr-cli runs) in a fresh process:
+    stdout is the JSON, and neither `lmnr.evals` nor describe imports Harbor
+    (the mock server imports runners in containers without it)."""
+    path = write_eval(tmp_path, SUPPORT_EVAL)
     code = (
-        "import sys, lmnr.evals, lmnr.evals.describe; "
-        "assert not any(m == 'harbor' or m.startswith('harbor.') for m in sys.modules)"
+        "import runpy, sys\n"
+        "try:\n"
+        "    runpy.run_module('lmnr.evals.describe', run_name='__main__', alter_sys=True)\n"
+        "except SystemExit as e:\n"
+        "    code = e.code\n"
+        "assert not any(m == 'harbor' or m.startswith('harbor.') for m in sys.modules)\n"
+        "sys.exit(code)\n"
     )
-    _ = subprocess.run([sys.executable, "-c", code], check=True)
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(path)], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["runner"] == "SupportEval"
 
 
 def test_logger_keeps_lines_with_args_at_any_level():

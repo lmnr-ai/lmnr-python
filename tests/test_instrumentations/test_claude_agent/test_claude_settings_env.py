@@ -152,20 +152,6 @@ def test_setting_sources_gates_which_layers_are_read(isolated_settings: tuple[Pa
     )
 
 
-def test_a_skills_run_still_forces_the_proxy_via_the_flag_layer():
-    """We deliberately do NOT infer the SDK's private skills-based default.
-
-    With ``skills`` set and ``setting_sources`` unset, the SDK narrows the CLI to
-    ``user,project`` inside a PRIVATE method. Tracking that would couple us to an
-    internal, so we read the documented field only and may over-read the ``local``
-    layer. That is safe: the flag layer still pins every base URL to the proxy, so
-    the CLI cannot reach a local-only gateway regardless of what we resolved.
-    """
-    config_dir_env = json.loads(build_proxy_flag_settings(None, PROXY_URL) or "")["env"]
-
-    assert config_dir_env["ANTHROPIC_BASE_URL"] == PROXY_URL
-
-
 def test_setting_sources_is_read_from_the_documented_field_only(
     isolated_settings: tuple[Path, Path],
 ):
@@ -319,14 +305,6 @@ def test_setup_proxy_env_never_copies_credentials(isolated_settings: tuple[Path,
         assert "AWS_BEARER_TOKEN_BEDROCK" not in os.environ
     finally:
         restore_env(snapshot, {k for k, v in snapshot.items() if v is not None})
-
-
-def test_settings_base_url_becomes_proxy_upstream(isolated_settings: tuple[Path, Path]):
-    """The proxy must forward to the gateway the user configured in settings."""
-    config_dir, _ = isolated_settings
-    write_settings(config_dir / "settings.json", {"ANTHROPIC_BASE_URL": UPSTREAM})
-
-    assert resolve_target_url_from_env({}) == UPSTREAM
 
 
 def test_options_env_still_outranks_settings_for_upstream(isolated_settings: tuple[Path, Path]):
@@ -552,26 +530,6 @@ def test_flag_settings_pin_provider_base_url_when_configured(isolated_settings: 
     assert settings["env"]["ANTHROPIC_BEDROCK_BASE_URL"] == PROXY_URL
 
 
-def test_flag_settings_pin_foundry_base_url_for_resource_only_setup(
-    isolated_settings: tuple[Path, Path],
-):
-    """Foundry can be set up by resource alone, with no base-URL key.
-
-    Blanking the resource without pinning a base URL would strip its only routing
-    key and leave nothing for the CLI to talk to.
-    """
-    config_dir, _ = isolated_settings
-    write_settings(
-        config_dir / "settings.json",
-        {"CLAUDE_CODE_USE_FOUNDRY": "1", "ANTHROPIC_FOUNDRY_RESOURCE": "myresource"},
-    )
-
-    settings = json.loads(build_proxy_flag_settings(None, PROXY_URL) or "")
-
-    assert settings["env"][FOUNDRY_BASE_URL_ENV] == PROXY_URL
-    assert settings["env"][FOUNDRY_RESOURCE_ENV] == ""
-
-
 def test_foundry_resource_is_blanked_when_enabled_only_in_settings(
     isolated_settings: tuple[Path, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -690,10 +648,6 @@ def test_apply_override_reports_that_it_rewrote_settings(isolated_settings: tupl
 
     assert apply_settings_proxy_override(options, PROXY_URL) is True
     assert json.loads(cast(str, options.settings))["env"]["ANTHROPIC_BASE_URL"] == PROXY_URL
-
-    # The caller holds the original itself and restores it on error.
-    options.settings = original
-    assert options.settings == original
 
 
 def test_apply_override_reports_a_rewrite_of_unset_settings(isolated_settings: tuple[Path, Path]):

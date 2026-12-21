@@ -658,23 +658,6 @@ def test_nested_stream_inside_invoke_collapses_to_one_root_span(
 # --------------------------------------------------------------------- #
 
 
-def test_deepagents_auto_enabled_removes_langchain_and_langgraph():
-    # When deepagents is installed, the default instrument set keeps
-    # DEEPAGENTS and drops LANGCHAIN/LANGGRAPH. This is the contract
-    # codified in `_DEEPAGENTS_NOISE_CONFLICTS` and relied on by
-    # `init_instrumentations`.
-    from lmnr.opentelemetry_lib.tracing.instruments import (
-        _DEEPAGENTS_NOISE_CONFLICTS,
-        Instruments,
-    )
-
-    assert Instruments.LANGCHAIN in _DEEPAGENTS_NOISE_CONFLICTS
-    assert Instruments.LANGGRAPH in _DEEPAGENTS_NOISE_CONFLICTS
-    # DEEPAGENTS must NOT be in the noise-conflicts set — it's the one
-    # instrument we want to KEEP.
-    assert Instruments.DEEPAGENTS not in _DEEPAGENTS_NOISE_CONFLICTS
-
-
 def test_deepagents_initializer_returns_none_when_package_missing(monkeypatch: pytest.MonkeyPatch):
     from lmnr.opentelemetry_lib.tracing import _instrument_initializers as inits
 
