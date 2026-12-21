@@ -53,6 +53,10 @@ class MockOptions:
         self.setting_sources: Sequence[Any] | None = setting_sources
 
 
+# Claude Code reads both spellings of a proxy var, so each test runs with both.
+PROXY_SPELLINGS = pytest.mark.parametrize("proxy_var", ["HTTPS_PROXY", "https_proxy"])
+
+
 @pytest.fixture
 def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     """Point Claude's user config dir and session cwd at empty temp dirs.
@@ -316,44 +320,6 @@ def test_options_env_still_outranks_settings_for_upstream(isolated_settings: tup
     assert url == "https://explicit"
 
 
-def test_lowercase_proxy_var_is_blanked(isolated_settings: tuple[Path, Path]):
-    """Claude Code reads the lowercase spelling too (and prefers it).
-
-    Handling only the uppercase form lets a lowercase corporate proxy in settings
-    divert traffic away from our proxy.
-    """
-    config_dir, _ = isolated_settings
-    write_settings(
-        config_dir / "settings.json",
-        {"ANTHROPIC_BASE_URL": UPSTREAM, "https_proxy": "http://corp:8080"},
-    )
-
-    settings = json.loads(build_proxy_flag_settings(None, PROXY_URL) or "")
-
-    assert settings["env"]["https_proxy"] == ""
-
-
-def test_lowercase_settings_proxy_var_does_not_shadow_the_gateway(
-    isolated_settings: tuple[Path, Path],
-):
-    config_dir, _ = isolated_settings
-    write_settings(
-        config_dir / "settings.json",
-        {"ANTHROPIC_BASE_URL": UPSTREAM, "https_proxy": "http://corp:8080"},
-    )
-
-    assert resolve_target_url_from_env({}) == UPSTREAM
-
-
-def test_lowercase_process_env_proxy_var_is_the_upstream(
-    isolated_settings: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
-):
-    """Pre-existing semantics: a proxy var in the real env IS the target."""
-    monkeypatch.setenv("https_proxy", "http://corp:8080")
-
-    assert resolve_target_url_from_env({}) == "http://corp:8080"
-
-
 @pytest.mark.parametrize("value", ["1", "true", "True", " on ", "yes"])
 def test_provider_flag_truthy_values_pin_the_base_url(
     isolated_settings: tuple[Path, Path], value: Any
@@ -443,7 +409,10 @@ def test_options_env_snapshot_restores_lowercase_proxy_vars(isolated_settings: t
     assert options.env["https_proxy"] == "http://corp:8080"
 
 
-def test_settings_proxy_var_does_not_shadow_the_gateway(isolated_settings: tuple[Path, Path]):
+@PROXY_SPELLINGS
+def test_settings_proxy_var_does_not_shadow_the_gateway(
+    isolated_settings: tuple[Path, Path], proxy_var: str
+):
     """HTTP_PROXY / HTTPS_PROXY are forward proxies, not API bases.
 
     They outrank every base URL, so taking them from settings would make a
@@ -453,7 +422,7 @@ def test_settings_proxy_var_does_not_shadow_the_gateway(isolated_settings: tuple
     config_dir, _ = isolated_settings
     write_settings(
         config_dir / "settings.json",
-        {"ANTHROPIC_BASE_URL": UPSTREAM, "HTTPS_PROXY": "http://corp:8080"},
+        {"ANTHROPIC_BASE_URL": UPSTREAM, proxy_var: "http://corp:8080"},
     )
 
     assert resolve_target_url_from_env({}) == UPSTREAM
@@ -466,13 +435,14 @@ def test_settings_proxy_var_alone_falls_back_to_default(isolated_settings: tuple
     assert resolve_target_url_from_env({}) == "https://api.anthropic.com"
 
 
+@PROXY_SPELLINGS
 def test_process_env_proxy_var_is_still_the_upstream(
-    isolated_settings: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    isolated_settings: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, proxy_var: str
 ):
     """Pre-existing behavior: a proxy var in the real env IS the target."""
     config_dir, _ = isolated_settings
     write_settings(config_dir / "settings.json", {"ANTHROPIC_BASE_URL": UPSTREAM})
-    monkeypatch.setenv("HTTPS_PROXY", "http://corp:8080")
+    monkeypatch.setenv(proxy_var, "http://corp:8080")
 
     assert resolve_target_url_from_env({}) == "http://corp:8080"
 
@@ -497,17 +467,23 @@ def test_flag_settings_preserve_unrelated_user_settings(isolated_settings: tuple
     assert settings["env"]["ANTHROPIC_BASE_URL"] == PROXY_URL
 
 
-def test_flag_settings_blank_redirecting_keys(isolated_settings: tuple[Path, Path]):
-    """Settings layers merge per key, so a bypass key must be blanked, not dropped."""
+@PROXY_SPELLINGS
+def test_flag_settings_blank_redirecting_keys(isolated_settings: tuple[Path, Path], proxy_var: str):
+    """Settings layers merge per key, so a bypass key must be blanked, not dropped.
+
+    Claude Code reads the lowercase spelling too (and prefers it): handling only
+    the uppercase form lets a lowercase corporate proxy in settings divert
+    traffic away from our proxy.
+    """
     config_dir, _ = isolated_settings
     write_settings(
         config_dir / "settings.json",
-        {"ANTHROPIC_BASE_URL": UPSTREAM, "HTTPS_PROXY": "http://corp:8080"},
+        {"ANTHROPIC_BASE_URL": UPSTREAM, proxy_var: "http://corp:8080"},
     )
 
     settings = json.loads(build_proxy_flag_settings(None, PROXY_URL) or "")
 
-    assert settings["env"]["HTTPS_PROXY"] == ""
+    assert settings["env"][proxy_var] == ""
 
 
 def test_flag_settings_do_not_invent_provider_base_urls(isolated_settings: tuple[Path, Path]):

@@ -1,13 +1,12 @@
 """What `Laminar.initialize(bridges=["langsmith"])` changes in Laminar's own setup.
 
-`init_tracing` is mocked, as in `tests/test_bridges/test_langfuse/test_initialize.py`.
+`init_tracing` is mocked (`tests/test_bridges/conftest.py`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import pytest
 from langsmith.client import Client
@@ -19,29 +18,14 @@ from lmnr.opentelemetry_lib.tracing.instruments import Instruments
 from lmnr.sdk.laminar import Laminar
 
 
-@pytest.fixture
-def init_tracing(
-    monkeypatch: pytest.MonkeyPatch, laminar_state: None
-) -> Generator[MagicMock, None, None]:
-    monkeypatch.setattr(Laminar, "_Laminar__initialized", False)
-    with patch("lmnr.sdk.laminar.init_tracing") as mock:
-        yield mock
-    uninstall_bridges()
-
-
-def _kwargs(init_tracing: MagicMock) -> Mapping[str, Any]:
-    init_tracing.assert_called_once()
-    return init_tracing.call_args.kwargs
-
-
 def test_bridge_blocks_conflicts_and_keeps_laminar_off_the_global_provider(
-    init_tracing: MagicMock,
+    init_kwargs: Callable[[], Mapping[str, Any]],
 ) -> None:
     original = Client._create_run
 
     Laminar.initialize(project_api_key="test", bridges=["langsmith"])
 
-    kwargs = _kwargs(init_tracing)
+    kwargs = init_kwargs()
     blocked: set[Instruments] = kwargs["block_instruments"]
     assert LangSmithBridge.conflicting_instruments <= blocked
     assert {Instruments.LANGCHAIN, Instruments.OPENAI, Instruments.ANTHROPIC} <= blocked
@@ -57,7 +41,7 @@ def test_bridge_blocks_conflicts_and_keeps_laminar_off_the_global_provider(
 
 
 def test_old_langsmith_changes_nothing_in_laminar(
-    init_tracing: MagicMock, monkeypatch: pytest.MonkeyPatch
+    init_kwargs: Callable[[], Mapping[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
         "lmnr.opentelemetry_lib.bridges.langsmith._langsmith_version", lambda: "0.4.14"
@@ -66,7 +50,7 @@ def test_old_langsmith_changes_nothing_in_laminar(
 
     Laminar.initialize(project_api_key="test", bridges=["langsmith"])
 
-    kwargs = _kwargs(init_tracing)
+    kwargs = init_kwargs()
     assert kwargs["block_instruments"] is None
     assert kwargs["set_global_tracer_provider"] is True
     assert Client._create_run is original

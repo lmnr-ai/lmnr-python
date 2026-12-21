@@ -163,6 +163,27 @@ def check_span_has_basic_attributes(span: ReadableSpan):
     assert (span.attributes or {})["lmnr.span.instrumentation_scope.version"] == version("litellm")
 
 
+def _assert_litellm_span(
+    span: ReadableSpan,
+    *,
+    system: str,
+    request_model: str,
+    response_model: str | None = None,
+    name: str = "litellm.completion",
+):
+    """The attributes every litellm span carries: name, provider, models, its
+    path (a root span), and the instrumentation basics."""
+    attributes = span.attributes or {}
+    assert span.name == name
+    assert attributes["gen_ai.system"] == system
+    assert attributes["gen_ai.request.model"] == request_model
+    if response_model is not None:
+        assert attributes["gen_ai.response.model"] == response_model
+    assert attributes["lmnr.span.path"] == (name,)
+    assert attributes["lmnr.span.ids_path"] == (str(uuid.UUID(int=_ctx(span).span_id)),)
+    check_span_has_basic_attributes(span)
+
+
 def is_encoded_litellm_response_id(response_id: str) -> bool:
     """
     Check if a response ID is base64-encoded by litellm.
@@ -213,10 +234,12 @@ def test_litellm_completion_basic(span_exporter: InMemorySpanExporter):
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
+    _assert_litellm_span(
+        spans[0],
+        system="gemini",
+        request_model="gemini/gemini-2.5-flash-lite",
+        response_model="gemini-2.5-flash-lite",
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == cast(
         litellm.ModelResponse, response
     ).id
@@ -239,11 +262,6 @@ def test_litellm_completion_basic(span_exporter: InMemorySpanExporter):
             "content": "What is the capital of France?",
         }
     ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 def test_litellm_completion_activates_span_for_otel_callbacks(
@@ -312,10 +330,12 @@ def test_litellm_completion_streaming(span_exporter: InMemorySpanExporter):
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
+    _assert_litellm_span(
+        spans[0],
+        system="gemini",
+        request_model="gemini/gemini-2.5-flash-lite",
+        response_model="gemini-2.5-flash-lite",
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response_id
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -333,11 +353,6 @@ def test_litellm_completion_streaming(span_exporter: InMemorySpanExporter):
             "content": "What is the capital of France?",
         }
     ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 def test_litellm_completion_streaming_records_usage_only_chunk(
@@ -665,10 +680,9 @@ def test_litellm_completion_streaming_openai(span_exporter: InMemorySpanExporter
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gpt-4.1-nano"
+    _assert_litellm_span(
+        spans[0], system="openai", request_model="gpt-4.1-nano", response_model="gpt-4.1-nano"
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response_id
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -686,11 +700,6 @@ def test_litellm_completion_streaming_openai(span_exporter: InMemorySpanExporter
             "content": "What is the capital of France?",
         }
     ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.vcr(record_mode="once")
@@ -708,10 +717,12 @@ def test_litellm_completion_with_structured_output(span_exporter: InMemorySpanEx
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
+    _assert_litellm_span(
+        spans[0],
+        system="gemini",
+        request_model="gemini/gemini-2.5-flash-lite",
+        response_model="gemini-2.5-flash-lite",
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == cast(
         litellm.ModelResponse, response
     ).id
@@ -740,11 +751,6 @@ def test_litellm_completion_with_structured_output(span_exporter: InMemorySpanEx
         )
         == schema
     )
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.vcr(record_mode="once")
@@ -764,10 +770,12 @@ def test_litellm_completion_with_structured_output_pydantic(
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
+    _assert_litellm_span(
+        spans[0],
+        system="gemini",
+        request_model="gemini/gemini-2.5-flash-lite",
+        response_model="gemini-2.5-flash-lite",
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == cast(
         litellm.ModelResponse, response
     ).id
@@ -796,11 +804,6 @@ def test_litellm_completion_with_structured_output_pydantic(
         )
         == Event.model_json_schema()
     )
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.vcr(record_mode="once")
@@ -827,12 +830,14 @@ def test_litellm_completion_with_parallel_tool_calls(
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash"
+    _assert_litellm_span(
+        spans[0],
+        system="gemini",
+        request_model="gemini/gemini-2.5-flash",
+        response_model="gemini-2.5-flash",
+    )
     assert (spans[0].attributes or {})["gen_ai.request.thinking_type"] == "enabled"
     assert (spans[0].attributes or {})["gen_ai.request.thinking_budget"] == 0
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash"
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response.id
     assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 129
     assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 34
@@ -874,12 +879,6 @@ def test_litellm_completion_with_parallel_tool_calls(
         }
     ]
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.tool.definitions"])) == tools
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.sdk_version"] == __version__
 
 
 @pytest.mark.vcr(record_mode="once")
@@ -925,18 +924,15 @@ def test_litellm_completion_with_tool_call_history(span_exporter: InMemorySpanEx
     span2 = sorted(spans, key=lambda x: x.start_time or 0)[1]
 
     for span in spans:
-        assert span.name == "litellm.completion"
-        assert (span.attributes or {})["gen_ai.system"] == "gemini"
-        assert (span.attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-        assert (span.attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
+        _assert_litellm_span(
+            span,
+            system="gemini",
+            request_model="gemini/gemini-2.5-flash-lite",
+            response_model="gemini-2.5-flash-lite",
+        )
         assert json.loads(cast(str, (span.attributes or {})["gen_ai.tool.definitions"])) == [
             tools[0]
         ]
-        assert (span.attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-        assert (span.attributes or {})["lmnr.span.ids_path"] == (
-            str(uuid.UUID(int=_ctx(span).span_id)),
-        )
-        check_span_has_basic_attributes(span)
 
     assert (span1.attributes or {})["gen_ai.response.id"] == response1.id
     assert (span2.attributes or {})["gen_ai.response.id"] == response2.id
@@ -1027,10 +1023,12 @@ def test_litellm_completion_streaming_with_tool_call(
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
+    _assert_litellm_span(
+        spans[0],
+        system="gemini",
+        request_model="gemini/gemini-2.5-flash-lite",
+        response_model="gemini-2.5-flash-lite",
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response_id
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -1061,11 +1059,6 @@ def test_litellm_completion_streaming_with_tool_call(
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.tool.definitions"])) == [
         tools[0]
     ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.vcr(record_mode="once")
@@ -1097,10 +1090,9 @@ def test_litellm_completion_streaming_with_tool_call_openai(
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gpt-4.1-nano"
+    _assert_litellm_span(
+        spans[0], system="openai", request_model="gpt-4.1-nano", response_model="gpt-4.1-nano"
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response_id
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -1131,11 +1123,6 @@ def test_litellm_completion_streaming_with_tool_call_openai(
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.tool.definitions"])) == [
         tools[0]
     ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.asyncio
@@ -1151,10 +1138,12 @@ async def test_litellm_completion_basic_async(span_exporter: InMemorySpanExporte
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
+    _assert_litellm_span(
+        spans[0],
+        system="gemini",
+        request_model="gemini/gemini-2.5-flash-lite",
+        response_model="gemini-2.5-flash-lite",
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response.id
     assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 8
     assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 8
@@ -1175,11 +1164,6 @@ async def test_litellm_completion_basic_async(span_exporter: InMemorySpanExporte
             "content": "What is the capital of France?",
         }
     ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.asyncio
@@ -1200,10 +1184,12 @@ async def test_litellm_completion_streaming_async(span_exporter: InMemorySpanExp
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "gemini"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini/gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
+    _assert_litellm_span(
+        spans[0],
+        system="gemini",
+        request_model="gemini/gemini-2.5-flash-lite",
+        response_model="gemini-2.5-flash-lite",
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response_id
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -1221,11 +1207,6 @@ async def test_litellm_completion_streaming_async(span_exporter: InMemorySpanExp
             "content": "What is the capital of France?",
         }
     ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.asyncio
@@ -1251,10 +1232,9 @@ async def test_litellm_completion_streaming_async_openai(
     spans = span_exporter.get_finished_spans()
     print([span.name for span in spans])
     assert len(spans) == 1
-    assert spans[0].name == "litellm.completion"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gpt-4.1-nano"
+    _assert_litellm_span(
+        spans[0], system="openai", request_model="gpt-4.1-nano", response_model="gpt-4.1-nano"
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response_id
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -1272,11 +1252,6 @@ async def test_litellm_completion_streaming_async_openai(
             "content": "What is the capital of France?",
         }
     ]
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.completion",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.vcr(record_mode="once")
@@ -1438,9 +1413,9 @@ def test_litellm_responses_basic(span_exporter: InMemorySpanExporter):
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.responses"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
+    _assert_litellm_span(
+        spans[0], system="openai", request_model="gpt-4.1-nano", name="litellm.responses"
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response.id
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -1466,11 +1441,6 @@ def test_litellm_responses_basic(span_exporter: InMemorySpanExporter):
     assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 25
     assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 3
     assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 28
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.responses",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.vcr(record_mode="once")
@@ -1519,9 +1489,9 @@ def test_litellm_responses_streaming(span_exporter: InMemorySpanExporter):
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.responses"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
+    _assert_litellm_span(
+        spans[0], system="openai", request_model="gpt-4.1-nano", name="litellm.responses"
+    )
     assert final_response is not None
     assert (spans[0].attributes or {})["gen_ai.response.id"] == final_response.id
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
@@ -1548,11 +1518,6 @@ def test_litellm_responses_streaming(span_exporter: InMemorySpanExporter):
     assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 25
     assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 2
     assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 27
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.responses",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.vcr(record_mode="once")
@@ -1572,9 +1537,9 @@ def test_litellm_responses_with_tool_call(span_exporter: InMemorySpanExporter):
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.responses"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
+    _assert_litellm_span(
+        spans[0], system="openai", request_model="gpt-4.1-nano", name="litellm.responses"
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == response.id
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -1596,11 +1561,6 @@ def test_litellm_responses_with_tool_call(span_exporter: InMemorySpanExporter):
     assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 77
     assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 31
     assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 108
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.responses",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.asyncio
@@ -1620,9 +1580,9 @@ async def test_litellm_responses_basic_async(span_exporter: InMemorySpanExporter
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.responses"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
+    _assert_litellm_span(
+        spans[0], system="openai", request_model="gpt-4.1-nano", name="litellm.responses"
+    )
     assert (spans[0].attributes or {})["gen_ai.response.id"] == extract_original_response_id(
         response.id
     )
@@ -1650,11 +1610,6 @@ async def test_litellm_responses_basic_async(span_exporter: InMemorySpanExporter
     assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 25
     assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 2
     assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 27
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.responses",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])
 
 
 @pytest.mark.asyncio
@@ -1682,9 +1637,9 @@ async def test_litellm_responses_streaming_async(span_exporter: InMemorySpanExpo
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
-    assert spans[0].name == "litellm.responses"
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
+    _assert_litellm_span(
+        spans[0], system="openai", request_model="gpt-4.1-nano", name="litellm.responses"
+    )
     # In streaming, we only have a chance to get the response ID after the LiteLLM magic,
     # so we check for the exact match. This is not too critical, users may extract the response ID manually,
     # if needed for debugging purposes.
@@ -1714,8 +1669,3 @@ async def test_litellm_responses_streaming_async(span_exporter: InMemorySpanExpo
     assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 25
     assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 2
     assert (spans[0].attributes or {})["llm.usage.total_tokens"] == 27
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("litellm.responses",)
-    assert (spans[0].attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(spans[0]).span_id)),
-    )
-    check_span_has_basic_attributes(spans[0])

@@ -19,7 +19,7 @@ handling of `GeneratorExit`, and idempotent middleware injection.
 from __future__ import annotations
 
 import types
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Callable, Generator
 from typing import Any, cast
 
 import pytest
@@ -63,84 +63,80 @@ class _FakeMessage:
         self.content: Any = content
 
 
-def test_summarize_messages_handles_objects_with_type():
-    msgs = [_FakeMessage(type_="human", content="hi")]
-    result = summarize_messages(msgs)
-    assert result == [{"role": "human", "content": "hi"}]
+_SENTINEL = object()
 
 
-def test_summarize_messages_falls_back_to_role():
-    msgs = [_FakeMessage(role="assistant", content="ok")]
-    result = summarize_messages(msgs)
-    assert result == [{"role": "assistant", "content": "ok"}]
+class _ToolMessage:
+    content: str = "tool output"
 
 
-def test_summarize_messages_handles_dicts():
-    msgs = [{"role": "user", "content": "q"}, {"type": "ai", "content": "a"}]
-    result = summarize_messages(msgs)
-    assert result == [
-        {"role": "user", "content": "q"},
-        {"role": "ai", "content": "a"},
-    ]
+class _Command:
+    # langgraph `Command` objects expose `.update` as a data attribute (not a callable).
+    update: dict[str, list[Any]]
+
+    def __init__(self):
+        self.update = {"messages": []}
 
 
-def test_summarize_messages_passes_through_unknown_items():
-    # An item with neither a role nor a type attribute (and isn't a dict) is
-    # passed through untouched.
-    sentinel = object()
-    result = summarize_messages([sentinel])
-    assert result == [sentinel]
+@pytest.mark.parametrize(
+    ("messages", "expected"),
+    [
+        pytest.param(
+            [_FakeMessage(type_="human", content="hi")],
+            [{"role": "human", "content": "hi"}],
+            id="object_with_type",
+        ),
+        pytest.param(
+            [_FakeMessage(role="assistant", content="ok")],
+            [{"role": "assistant", "content": "ok"}],
+            id="falls_back_to_role",
+        ),
+        pytest.param(
+            [{"role": "user", "content": "q"}, {"type": "ai", "content": "a"}],
+            [{"role": "user", "content": "q"}, {"role": "ai", "content": "a"}],
+            id="dicts",
+        ),
+        # An item with neither a role nor a type attribute (and isn't a dict) is
+        # passed through untouched.
+        pytest.param([_SENTINEL], [_SENTINEL], id="unknown_item_passes_through"),
+        pytest.param("not a list", "not a list", id="non_list_string"),
+        pytest.param(None, None, id="non_list_none"),
+    ],
+)
+def test_summarize_messages(messages: Any, expected: Any):
+    assert summarize_messages(messages) == expected
 
 
-def test_summarize_messages_returns_non_lists_unchanged():
-    assert summarize_messages("not a list") == "not a list"
-    assert summarize_messages(None) is None
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        pytest.param(_ToolMessage(), "tool output", id="content"),
+        # A `Command` is wrapped in {"update": ...}.
+        pytest.param(_Command(), {"update": {"messages": []}}, id="command_update"),
+        pytest.param(42, 42, id="int_passthrough"),
+        pytest.param("plain", "plain", id="str_passthrough"),
+        # Regression guard: `dict.update` is a callable method on every Python
+        # dict, but a langgraph `Command`'s `.update` is a data attribute. The
+        # helper must NOT wrap plain dicts in {"update": <bound method>}.
+        pytest.param({"raw": 1}, {"raw": 1}, id="plain_dict_is_not_a_command"),
+        pytest.param({}, {}, id="empty_dict_is_not_a_command"),
+    ],
+)
+def test_tool_result_to_json(result: Any, expected: Any):
+    assert _tool_result_to_json(result) == expected
 
 
-def test_tool_result_to_json_with_content():
-    class ToolMessage:
-        content: str = "tool output"
-
-    assert _tool_result_to_json(ToolMessage()) == "tool output"
-
-
-def test_tool_result_to_json_with_update():
-    # langgraph `Command` objects expose `.update` as a data attribute
-    # (not a callable). The helper must wrap it in {"update": ...}.
-    class Command:
-        update: dict[str, list[Any]]
-
-        def __init__(self):
-            self.update = {"messages": []}
-
-    assert _tool_result_to_json(Command()) == {"update": {"messages": []}}
-
-
-def test_tool_result_to_json_passthrough():
-    assert _tool_result_to_json(42) == 42
-    assert _tool_result_to_json("plain") == "plain"
-
-
-def test_tool_result_to_json_plain_dict_not_misidentified_as_command():
-    # Regression guard: `dict.update` is a callable method on every Python
-    # dict, but a langgraph `Command`'s `.update` is a data attribute. The
-    # helper must NOT wrap plain dicts in {"update": <bound method>} —
-    # that produces meaningless garbage in the tool-span output.
-    assert _tool_result_to_json({"raw": 1}) == {"raw": 1}
-    assert _tool_result_to_json({}) == {}
-
-
-def test_extract_messages_returns_list_when_present():
-    assert _extract_messages({"messages": [1, 2]}) == [1, 2]
-
-
-def test_extract_messages_returns_none_for_missing_key():
-    assert _extract_messages({}) is None
-
-
-def test_extract_messages_returns_none_for_non_dict():
-    assert _extract_messages("not a dict") is None
-    assert _extract_messages(None) is None
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        pytest.param({"messages": [1, 2]}, [1, 2], id="present"),
+        pytest.param({}, None, id="missing_key"),
+        pytest.param("not a dict", None, id="non_dict_string"),
+        pytest.param(None, None, id="non_dict_none"),
+    ],
+)
+def test_extract_messages(state: Any, expected: Any):
+    assert _extract_messages(state) == expected
 
 
 class _FakeSpan:
@@ -201,29 +197,43 @@ class _FakeToolCallRequest:
             self.tool: types.SimpleNamespace = types.SimpleNamespace(name=tool_name)
 
 
-def test_tool_span_name_prefers_tool_call_name():
-    req = _FakeToolCallRequest(name="read_file", args={"path": "/tmp/x"})
-    assert _tool_span_name(req) == "read_file"
-
-
-def test_tool_span_name_falls_back_to_request_tool_name():
-    req = types.SimpleNamespace(tool_call=None, tool=types.SimpleNamespace(name="fallback"))
-    assert _tool_span_name(req) == "fallback"
-
-
-def test_tool_span_name_defaults_to_generic_tool():
-    req = types.SimpleNamespace(tool_call=None, tool=None)
-    assert _tool_span_name(req) == "tool"
-
-
-def test_tool_span_input_pulls_from_tool_call_args():
-    req = _FakeToolCallRequest(name="x", args={"q": 1})
-    assert _tool_span_input(req) == {"q": 1}
-
-
-def test_tool_span_input_returns_none_without_tool_call():
-    req = types.SimpleNamespace(tool_call=None)
-    assert _tool_span_input(req) is None
+@pytest.mark.parametrize(
+    ("helper", "request_", "expected"),
+    [
+        pytest.param(
+            _tool_span_name,
+            _FakeToolCallRequest(name="read_file", args={"path": "/tmp/x"}),
+            "read_file",
+            id="name_prefers_tool_call_name",
+        ),
+        pytest.param(
+            _tool_span_name,
+            types.SimpleNamespace(tool_call=None, tool=types.SimpleNamespace(name="fallback")),
+            "fallback",
+            id="name_falls_back_to_request_tool_name",
+        ),
+        pytest.param(
+            _tool_span_name,
+            types.SimpleNamespace(tool_call=None, tool=None),
+            "tool",
+            id="name_defaults_to_generic_tool",
+        ),
+        pytest.param(
+            _tool_span_input,
+            _FakeToolCallRequest(name="x", args={"q": 1}),
+            {"q": 1},
+            id="input_from_tool_call_args",
+        ),
+        pytest.param(
+            _tool_span_input,
+            types.SimpleNamespace(tool_call=None),
+            None,
+            id="input_none_without_tool_call",
+        ),
+    ],
+)
+def test_tool_span_helpers(helper: Callable[[Any], Any], request_: Any, expected: Any):
+    assert helper(request_) == expected
 
 
 # --------------------------------------------------------------------- #

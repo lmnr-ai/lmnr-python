@@ -1,6 +1,6 @@
 """What `Laminar.initialize(bridges=[...])` changes in Laminar's own setup.
 
-`init_tracing` is mocked (as in `tests/test_initialize.py`), so these check
+`init_tracing` is mocked (`tests/test_bridges/conftest.py`), so these check
 the arguments `initialize` derives from the bridges, not real tracing.
 """
 
@@ -9,30 +9,22 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Generator, Mapping
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from langfuse._client.resource_manager import LangfuseResourceManager
 from typing_extensions import override
 
-from lmnr.opentelemetry_lib.bridges import uninstall_bridges
 from lmnr.opentelemetry_lib.bridges.langfuse import LangfuseBridge
 from lmnr.opentelemetry_lib.tracing import context as laminar_context
-from lmnr.opentelemetry_lib.tracing.context import set_inherit_global_context
 from lmnr.opentelemetry_lib.tracing.instruments import Instruments
 from lmnr.sdk.laminar import Laminar
 
 
-@pytest.fixture
-def init_tracing(
-    monkeypatch: pytest.MonkeyPatch, laminar_state: None
-) -> Generator[MagicMock, None, None]:
-    monkeypatch.setattr(Laminar, "_Laminar__initialized", False)
+@pytest.fixture(autouse=True)
+def _no_langfuse_clients() -> None:
+    """Langfuse clients made by earlier tests would be left unbridged."""
     LangfuseResourceManager._instances.clear()
-    with patch("lmnr.sdk.laminar.init_tracing") as mock:
-        yield mock
-    uninstall_bridges()
-    set_inherit_global_context(False)
 
 
 class _Capture(logging.Handler):
@@ -62,19 +54,14 @@ def _initialize(**kwargs: Any) -> None:
     Laminar.initialize(project_api_key="test", **kwargs)
 
 
-def _kwargs(init_tracing: MagicMock) -> Mapping[str, Any]:
-    init_tracing.assert_called_once()
-    return init_tracing.call_args.kwargs
-
-
 def test_bridge_blocks_conflicts_and_keeps_laminar_off_the_global_provider(
-    init_tracing: MagicMock,
+    init_kwargs: Callable[[], Mapping[str, Any]],
 ):
     original_initialize_instance = LangfuseResourceManager._initialize_instance
 
     _initialize(bridges=["langfuse"])
 
-    kwargs = _kwargs(init_tracing)
+    kwargs = init_kwargs()
     assert LangfuseBridge.conflicting_instruments <= kwargs["block_instruments"]
     assert Instruments.CLAUDE_AGENT not in kwargs["block_instruments"]
     assert kwargs["set_global_tracer_provider"] is False
@@ -84,31 +71,33 @@ def test_bridge_blocks_conflicts_and_keeps_laminar_off_the_global_provider(
 
 
 def test_explicit_instruments_are_honored_with_a_warning(
-    init_tracing: MagicMock, logs: Callable[[], list[str]]
+    init_kwargs: Callable[[], Mapping[str, Any]], logs: Callable[[], list[str]]
 ):
     _initialize(bridges=["langfuse"], instruments={Instruments.OPENAI})
 
-    assert _kwargs(init_tracing)["block_instruments"] is None
+    assert init_kwargs()["block_instruments"] is None
     assert any("OPENAI" in m for m in logs())
 
 
 def test_explicit_global_provider_is_overridden_with_a_warning(
-    init_tracing: MagicMock, logs: Callable[[], list[str]]
+    init_kwargs: Callable[[], Mapping[str, Any]], logs: Callable[[], list[str]]
 ):
     _initialize(bridges=["langfuse"], set_global_tracer_provider=True)
 
-    assert _kwargs(init_tracing)["set_global_tracer_provider"] is False
+    assert init_kwargs()["set_global_tracer_provider"] is False
     assert any("set_global_tracer_provider" in m for m in logs())
 
 
 def test_unavailable_bridge_changes_nothing_in_laminar(
-    init_tracing: MagicMock, logs: Callable[[], list[str]], monkeypatch: pytest.MonkeyPatch
+    init_kwargs: Callable[[], Mapping[str, Any]],
+    logs: Callable[[], list[str]],
+    monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(LangfuseBridge, "is_available", lambda _self: False)
 
     _initialize(bridges=["langfuse"])
 
-    kwargs = _kwargs(init_tracing)
+    kwargs = init_kwargs()
     assert kwargs["block_instruments"] is None
     assert kwargs["set_global_tracer_provider"] is True
     assert laminar_context._inherit_global_context is False
