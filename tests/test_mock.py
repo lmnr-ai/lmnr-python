@@ -573,7 +573,6 @@ def test_a_value_that_doesnt_fit_the_annotation_is_returned_as_is_with_a_warning
     annotation: str,
     value: Any,
 ):
-    monkeypatch.setattr(intercept.logger, "propagate", True)
     server.respond("crm.get_customer", value)
 
     def get_customer():
@@ -727,7 +726,6 @@ async def test_a_function_returning_an_iterator_gets_one(
 def test_an_annotation_pydantic_cant_handle_returns_the_value_as_is_with_a_warning(
     server: FakeServer, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    monkeypatch.setattr(intercept.logger, "propagate", True)
     server.respond("crm.get_customer", {"id": "cus_1"})
 
     @observe(name="crm.get_customer")

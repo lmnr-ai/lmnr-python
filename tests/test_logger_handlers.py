@@ -14,7 +14,11 @@ from lmnr.sdk.log import get_default_logger
 
 
 def _handler_count(name: str) -> int:
-    return len(logging.getLogger(name).handlers)
+    # pytest >= 9.2 attaches its own capture handlers to every non-propagating
+    # logger while a test runs; only count ours.
+    return sum(
+        1 for h in logging.getLogger(name).handlers if not type(h).__module__.startswith("_pytest")
+    )
 
 
 def test_repeated_calls_attach_only_one_handler():

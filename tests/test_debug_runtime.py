@@ -38,7 +38,6 @@ from lmnr.sdk.debug import (
 from lmnr.sdk.debug.config import DebugConfig, build_debug_config_from_context
 from lmnr.sdk.debug.outcome import CacheOutcome
 from lmnr.sdk.laminar import Laminar
-from lmnr.sdk.log import get_default_logger
 from lmnr.sdk.types import DebugContext, LaminarSpanContext
 
 
@@ -643,12 +642,8 @@ def test_init_logs_debugger_url_when_project_id_returned(
     _patch_clients(monkeypatch, spy)
     monkeypatch.setattr(Laminar, "_Laminar__project_api_key", "k", raising=False)
 
-    # Laminar's loggers set propagate=False (they attach their own handler, so
-    # propagating would double-emit through the app's root handler), and caplog
-    # only sees records that reach the root. Re-enable it just for this assertion.
-    laminar_logger = get_default_logger("lmnr.sdk.laminar")
-    monkeypatch.setattr(laminar_logger, "propagate", True)
-
+    # Laminar's loggers don't propagate; pytest >= 9.2 attaches caplog's handler
+    # to non-propagating loggers directly, so no propagate override is needed.
     with caplog.at_level(logging.INFO, logger="lmnr.sdk.laminar"):
         Laminar._init_debug_runtime(base_url="http://localhost", http_port=8000)
 
