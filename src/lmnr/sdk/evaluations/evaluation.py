@@ -255,15 +255,17 @@ class Evaluation:
         self.project_api_key: str | None = api_key
 
         if L.is_initialized():
-            self.client: AsyncLaminarClient = AsyncLaminarClient(
-                base_url=L.get_base_http_url(),
-                project_api_key=L.get_project_api_key(),
-            )
-        else:
-            self.client = AsyncLaminarClient(
-                base_url=self.base_http_url,
-                project_api_key=self.project_api_key,
-            )
+            # Laminar was already set up (e.g. for a self-hosted instance), and
+            # the eval's spans go wherever it points. Use the same URL and key
+            # for every client here too, including the one `_run` creates to
+            # pull a `LaminarDataset`.
+            self.base_http_url = L.get_base_http_url() or self.base_http_url
+            self.project_api_key = L.get_project_api_key() or self.project_api_key
+
+        self.client: AsyncLaminarClient = AsyncLaminarClient(
+            base_url=self.base_http_url,
+            project_api_key=self.project_api_key,
+        )
 
         L.initialize(
             project_api_key=project_api_key,

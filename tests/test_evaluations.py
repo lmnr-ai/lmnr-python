@@ -737,3 +737,55 @@ async def test_evaluate_dataset_link_requires_datapoint_id_and_created_at(
     assert links["linked"] is not None and links["linked"]["datapoint_id"] == linked.id
     assert links["no-id"] is None
     assert links["no-ts"] is None
+
+
+@pytest.fixture
+def self_hosted_laminar(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Act as if the app ran the README's self-hosting set-up before `evaluate`:
+    `Laminar.initialize(project_api_key=..., base_url="http://localhost", http_port=8000)`.
+
+    Laminar is initialized once per test session, so the URL and key it resolved
+    are swapped in directly instead of initializing it a second time."""
+    monkeypatch.delenv("LMNR_BASE_URL", raising=False)
+    monkeypatch.delenv("LMNR_PROJECT_API_KEY", raising=False)
+    monkeypatch.setattr(Laminar, "_Laminar__base_http_url", "http://localhost:8000")
+    monkeypatch.setattr(Laminar, "_Laminar__project_api_key", "self-hosted-key")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("self_hosted_laminar")
+@pytest.mark.parametrize("evaluate_api_key", ["self-hosted-key", None])
+@patch("lmnr.sdk.client.synchronous.resources.datasets.Datasets.pull", autospec=True)
+@patch("lmnr.sdk.client.asynchronous.resources.evals.AsyncEvals.save_datapoints")
+@patch("lmnr.sdk.client.asynchronous.resources.evals.AsyncEvals.init")
+async def test_evaluate_pulls_dataset_from_the_initialized_laminar(
+    mock_init: MagicMock,
+    mock_save: MagicMock,
+    mock_pull: MagicMock,
+    evaluate_api_key: str | None,
+    mock_eval_response: MagicMock,
+):
+    """A LaminarDataset is pulled from the server Laminar was initialized with.
+
+    The eval itself was already created through Laminar's URL and key, but the
+    dataset client used `evaluate`'s own defaults: datapoints were pulled from
+    https://api.lmnr.ai instead of the self-hosted instance, and with the key
+    passed only to `Laminar.initialize` the eval crashed before running."""
+    mock_init.return_value = mock_eval_response
+    mock_pull.return_value = {"items": [Datapoint(data="a", target="a")], "total_count": 1}
+
+    result = await cast(
+        Awaitable[EvaluationRunResult],
+        evaluate(
+            data=LaminarDataset(id=uuid.uuid4()),
+            executor=lambda d, _t=None: d,
+            evaluators={"exact": lambda output, target: 1 if output == target else 0},
+            project_api_key=evaluate_api_key,
+        ),
+    )
+    _flush_success = Laminar.flush()
+
+    assert result["average_scores"]["exact"] == 1
+    datasets_resource = mock_pull.call_args.args[0]
+    assert datasets_resource._base_url == "http://localhost:8000"
+    assert datasets_resource._project_api_key == "self-hosted-key"
