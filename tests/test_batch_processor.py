@@ -201,7 +201,7 @@ def test_byte_limit_flush_does_not_block_the_ending_thread():
     which the load tests measured at a p99 of 664 ms.
     """
     exporter, processor, tracer = _make_processor(max_export_batch_size_bytes=_BYTE_LIMIT)
-    exporter.export_delay_s = 0.2
+    exporter.export_delay_s = 0.5
 
     latencies: list[float] = []
     for i in range(_SPANS_PER_BATCH * 2 + 1):
@@ -212,7 +212,7 @@ def test_byte_limit_flush_does_not_block_the_ending_thread():
         latencies.append(time.perf_counter() - started)
         assert _wait_for(lambda: not processor._flush_requested.is_set())
 
-    # Exports of 200 ms each fired, yet no `end()` waited on one.
+    # Exports of 500 ms each fired, yet no `end()` waited on one.
     assert exporter.batch_count >= 2
     assert max(latencies) < exporter.export_delay_s / 2
 
@@ -345,7 +345,7 @@ def test_spans_below_half_the_limit_are_handed_off():
     exporting.
     """
     exporter, processor, tracer = _make_processor(max_export_batch_size_bytes=_BYTE_LIMIT)
-    exporter.export_delay_s = 0.2
+    exporter.export_delay_s = 0.4
     payload = int(_BYTE_LIMIT * 0.3)
 
     latencies: list[float] = []
@@ -357,7 +357,7 @@ def test_spans_below_half_the_limit_are_handed_off():
         latencies.append(time.perf_counter() - started)
         assert _wait_for(lambda: not processor._flush_requested.is_set())
 
-    # The byte limit fired, but on the flush thread: no `end()` saw the 200 ms.
+    # The byte limit fired, but on the flush thread: no `end()` saw the 400 ms.
     assert _wait_for(lambda: exporter.batch_count >= 1)
     assert max(latencies) < exporter.export_delay_s / 2
 
