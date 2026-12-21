@@ -65,21 +65,39 @@ def vcr_config():
     }
 
 
-@pytest.fixture(autouse=True, params=["legacy", "v2"])
+_SCHEMA_OPT_IN = "ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN"
+_CAPTURE_CONTENT = "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"
+
+
+@pytest.fixture(params=["legacy", "v2"])
 def adk_schema(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
     # ADK 2.13 defaults to a semconv-aligned telemetry schema ("v2"): no
     # `call_llm` span (ADK's native `generate_content` span is the LLM span)
     # and tool payloads on `gen_ai.tool.call.*`. The legacy schema is still
-    # reachable through an opt-in, and both must keep working.
+    # reachable through an opt-in, and both must keep working. Only tests
+    # whose behavior depends on the schema request this fixture (legacy-only
+    # ones narrow it with `indirect` parametrization); the rest run once,
+    # under the default (see `default_adk_schema`).
     schema = cast(str, request.param)
     if schema == "v2":
         pytest.importorskip("google.adk.telemetry._schema_version", reason="ADK < 2.13 has no v2")
     if schema == "legacy":
-        monkeypatch.setenv("ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN", "1")
+        monkeypatch.setenv(_SCHEMA_OPT_IN, "1")
     else:
-        monkeypatch.delenv("ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN", raising=False)
-        monkeypatch.setenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "SPAN_ONLY")
+        monkeypatch.delenv(_SCHEMA_OPT_IN, raising=False)
+        monkeypatch.setenv(_CAPTURE_CONTENT, "SPAN_ONLY")
     return schema
+
+
+@pytest.fixture(autouse=True)
+def default_adk_schema(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    # Tests that don't request `adk_schema` run under ADK's default (v2) schema.
+    if "adk_schema" not in request.fixturenames:
+        monkeypatch.delenv(_SCHEMA_OPT_IN, raising=False)
+        monkeypatch.setenv(_CAPTURE_CONTENT, "SPAN_ONLY")
+
+
+LEGACY_ONLY = pytest.mark.parametrize("adk_schema", ["legacy"], indirect=True)
 
 
 @pytest.fixture
@@ -278,6 +296,7 @@ def test_call_llm_span_ends_before_tool_execution(
 
 
 @pytest.mark.vcr
+@LEGACY_ONLY
 def test_call_llm_content_respects_adk_content_toggle(
     span_exporter: InMemorySpanExporter,
     monkeypatch: pytest.MonkeyPatch,
@@ -285,9 +304,8 @@ def test_call_llm_content_respects_adk_content_toggle(
 ):
     # With the content knob off, ADK stamps "{}" for the legacy
     # gcp.vertex.agent.llm_request/response attributes; the new gen_ai.*
-    # attributes must not leak content through a side door.
-    if adk_schema == "v2":
-        pytest.skip("v2 has no call_llm span; its content is gated by ADK itself")
+    # attributes must not leak content through a side door. Legacy only: v2
+    # has no call_llm span, and its content is gated by ADK itself.
     monkeypatch.setenv("ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS", "0")
     _res = run_agent()
 
@@ -312,6 +330,7 @@ def test_agent_span_carries_session_association(span_exporter: InMemorySpanExpor
 def test_tool_content_respects_adk_content_toggle(
     span_exporter: InMemorySpanExporter,
     monkeypatch: pytest.MonkeyPatch,
+    adk_schema: str,  # legacy copies (or drops) ADK's tool payload; v2 has none to copy
 ):
     # With the content knob off, ADK stamps "{}" for tool args/response;
     # that must not leak into the Laminar input/output attributes.
@@ -324,12 +343,11 @@ def test_tool_content_respects_adk_content_toggle(
     assert "lmnr.span.output" not in (tool_span.attributes or {})
 
 
+@LEGACY_ONLY
 def test_adk_skips_native_span_under_legacy_schema(adk_schema: str):
     # ADK's own native `generate_content` span is redundant under the legacy
     # schema (call_llm is the LLM span), so the instrumentor tells ADK not to
     # emit it. Under v2 the native span is the LLM span and is kept.
-    if adk_schema == "v2":
-        pytest.skip("native span is kept under v2")
     from google.adk.telemetry import tracing
 
     assert tracing._should_emit_native_telemetry(None, None) is False  # pyright: ignore[reportArgumentType]
@@ -410,9 +428,9 @@ def test_agent_enrichment_keeps_explicit_session_id():
     assert span.attributes["lmnr.association.properties.user_id"] == "adk-user"
 
 
+@LEGACY_ONLY
 def test_partial_call_llm_response_does_not_detach_or_end_span(adk_schema: str):
-    if adk_schema == "v2":
-        pytest.skip("v2 has no call_llm span")
+    # Legacy only: v2 has no call_llm span, so the wrapper returns at once.
     # Streaming turns run trace_call_llm once per chunk with partial=True
     # for every fragment but the last. Detaching/ending call_llm on a
     # partial chunk would be premature: the call hasn't actually finished,
