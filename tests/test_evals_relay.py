@@ -121,7 +121,7 @@ def test_http_transport_errors_and_timeouts_raise(server: str):
     with refused_port() as port, pytest.raises(OSError):
         _ = relay.http({"url": f"http://127.0.0.1:{port}/"})
     with pytest.raises(OSError):
-        _ = relay.http({"url": f"{server}/slow", "timeout": 0.5})
+        _ = relay.http({"url": f"{server}/slow", "timeout": 0.2})
 
 
 def run_relay(
@@ -201,7 +201,7 @@ def test_wait_times_out(server: str):
     with refused_port() as port:
         assert (
             relay.wait(
-                {"ready": {"kind": "port", "host": "127.0.0.1", "port": port}, "timeout": 0.2}
+                {"ready": {"kind": "port", "host": "127.0.0.1", "port": port}, "timeout": 0.1}
             )
             == 1
         )
@@ -212,7 +212,7 @@ def test_wait_times_out(server: str):
     ]
     for spec in not_ready:
         started = time.monotonic()
-        assert relay.wait({"ready": spec, "timeout": 0.2}) == relay.TIMED_OUT, spec
+        assert relay.wait({"ready": spec, "timeout": 0.1}) == relay.TIMED_OUT, spec
         assert time.monotonic() - started < 5
 
 
@@ -258,7 +258,7 @@ def test_wait_stops_when_the_process_is_a_zombie():
 
 def test_wait_as_a_process_exits_with_its_status():
     assert run_relay("wait", {"ready": {"kind": "cmd", "command": "true"}}).returncode == 0
-    timed_out = run_relay("wait", {"ready": {"kind": "cmd", "command": "false"}, "timeout": 0.5})
+    timed_out = run_relay("wait", {"ready": {"kind": "cmd", "command": "false"}, "timeout": 0.2})
     assert timed_out.returncode == 1
     exited = run_relay(
         "wait", {"ready": {"kind": "cmd", "command": "false"}, "timeout": 30, "pid": 2**22 + 7}

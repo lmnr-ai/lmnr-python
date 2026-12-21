@@ -733,8 +733,8 @@ async def test_sh_is_the_same_in_every_environment(tmp_path: Path, kind: str):
     assert "--- stderr (tail) ---\nerr" in str(failed.value)
 
     started = time.monotonic()
-    with pytest.raises(CommandTimeout, match="timed out after 1s: echo started") as info:
-        _ = await ctx.container.sh("echo started; sleep 30", timeout=1, check=False)
+    with pytest.raises(CommandTimeout, match="timed out after 0.3s: echo started") as info:
+        _ = await ctx.container.sh("echo started; sleep 30", timeout=0.3, check=False)
     assert time.monotonic() - started < 10
     assert isinstance(info.value, TimeoutError)
     assert info.value.result == ExecResult(stdout="started\n", stderr="", return_code=124)
