@@ -15,6 +15,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from lmnr import Laminar
 from lmnr.opentelemetry_lib.tracing import clear_tracing_state, init_tracing
 from lmnr.opentelemetry_lib.tracing.instruments import Instruments
+from lmnr.opentelemetry_lib.tracing.wrapper import _detach_log_processor, get_tracer_wrapper
 from lmnr.sdk.client.asynchronous.async_client import AsyncLaminarClient
 from lmnr.sdk.client.synchronous.sync_client import LaminarClient
 
@@ -63,7 +64,8 @@ def span_exporter() -> SpanExporter:
         # exporter. Make it HTTP to a closed local port: a gRPC channel's poller
         # makes every later `fork()` print "FD from fork parent still in poll
         # list" to the child's stderr (breaking stream assertions in the relay
-        # tests), and no test should send logs to api.lmnr.ai.
+        # tests), and no test should send logs to api.lmnr.ai. It is then
+        # removed (below).
         Laminar.initialize(
             project_api_key="test_key",
             base_url="http://127.0.0.1",
@@ -75,6 +77,18 @@ def span_exporter() -> SpanExporter:
                 Instruments.GOOGLE_ADK,
             },
         )
+
+    # No test reads exported logs, and the log processor's thread sending them
+    # over HTTP (requests -> `http.client`) is what leaked VCR patches: under a
+    # cassette its connection runs vcrpy's `force_reset()`, which can put a
+    # closed cassette's patches back (tests/AGENTS.md, "VCR patches that
+    # outlive their cassette"). Local-only mode runs without one too.
+    wrapper = get_tracer_wrapper()
+    assert wrapper is not None
+    if wrapper.log_processor is not None:
+        _detach_log_processor(wrapper.logger_provider, wrapper.log_processor)
+        wrapper.log_processor.shutdown()
+        wrapper.log_processor = None
 
     return exporter
 

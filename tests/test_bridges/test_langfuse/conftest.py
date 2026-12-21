@@ -105,13 +105,17 @@ def langfuse_client(langfuse_export: RecordingExporter) -> Generator[Any, None, 
     LangfuseResourceManager._instances.clear()
 
 
+def replace_span_exporters(provider: TracerProvider, exporter: SpanExporter) -> None:
+    """Swap the exporter inside every `BatchSpanProcessor` on `provider` for
+    `exporter`. Their batching is kept; tests flush."""
+    for proc in getattr(provider._active_span_processor, "_span_processors", ()):
+        batch = getattr(proc, "_batch_processor", None)
+        if batch is not None:
+            batch._exporter = exporter
+
+
 def _replace_langfuse_exporter(client: Any, exporter: SpanExporter) -> None:
-    """Swap the OTLP exporter inside `LangfuseSpanProcessor` (a
-    `BatchSpanProcessor`) for `exporter`. Its batching is kept; tests flush."""
+    """Swap the OTLP exporter inside `LangfuseSpanProcessor` for `exporter`."""
     for rm in LangfuseResourceManager._instances.values():
-        active = cast(Any, rm.tracer_provider)._active_span_processor
-        for proc in getattr(active, "_span_processors", ()):
-            batch = getattr(proc, "_batch_processor", None)
-            if batch is not None:
-                batch._exporter = exporter
+        replace_span_exporters(cast(TracerProvider, rm.tracer_provider), exporter)
     _ = client
