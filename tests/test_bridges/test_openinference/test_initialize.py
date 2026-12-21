@@ -1,5 +1,5 @@
 """What `Laminar.initialize(bridges=["openinference"])` changes in Laminar's
-own setup. `init_tracing` is mocked, as in `tests/test_langfuse`."""
+own setup. `init_tracing` is mocked, as in `tests/test_bridges/test_langfuse`."""
 
 from __future__ import annotations
 

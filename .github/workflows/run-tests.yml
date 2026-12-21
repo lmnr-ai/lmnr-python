@@ -31,9 +31,9 @@ jobs:
       # The Langfuse bridge supports the current langfuse major and the two
       # before it. The dev dependency pins 5.x; 4.x and 3.x run against overlays.
       - name: Run Langfuse bridge tests (langfuse 4.x)
-        run: uv run --with langfuse==4.15.0 pytest tests/test_langfuse
+        run: uv run --with langfuse==4.15.0 pytest tests/test_bridges/test_langfuse
       - name: Run Langfuse bridge tests (langfuse 3.x)
-        run: uv run --with langfuse==3.15.0 pytest tests/test_langfuse
+        run: uv run --with langfuse==3.15.0 pytest tests/test_bridges/test_langfuse
 
       # Harbor isn't a dev dependency (it conflicts with several pinned ones and
       # needs Python 3.12+), so the tests that import it run in their own env.

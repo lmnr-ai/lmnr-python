@@ -3,8 +3,8 @@
 taps in `_HTTPBackgroundLogger._submit_logs_request`) for each integration,
 against mocked provider APIs and a local fake Braintrust API.
 
-    uv run python tests/test_braintrust/fixtures/record.py \
-        tests/test_braintrust/fixtures/python_sdk_rows.json
+    uv run python tests/test_bridges/test_braintrust/fixtures/record.py \
+        tests/test_bridges/test_braintrust/fixtures/python_sdk_rows.json
 
 No keys needed: providers answer from `httpx.MockTransport` /
 `httpx2.MockTransport`, and Braintrust logs in to a fake API started here.

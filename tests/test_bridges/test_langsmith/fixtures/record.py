@@ -2,8 +2,8 @@
 """Record what LangSmith's client hands to `Client._create_run` / `_update_run`
 (the bridge's tap) for each integration, against mocked provider APIs.
 
-    uv run python tests/test_langsmith/fixtures/record.py \
-        tests/test_langsmith/fixtures/python_sdk_payloads.json
+    uv run python tests/test_bridges/test_langsmith/fixtures/record.py \
+        tests/test_bridges/test_langsmith/fixtures/python_sdk_payloads.json
 
 LangSmith's own sends go to an unreachable endpoint and are retried, so a run
 takes a few minutes; point `LANGSMITH_ENDPOINT` at any local HTTP server to
