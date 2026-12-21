@@ -1,5 +1,6 @@
 import asyncio
 import json
+import weakref
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -538,11 +539,8 @@ def test_chat_streaming_partial_consumption(
     first_chunk = next(iter(response))
     assert first_chunk is not None
 
+    # The stream wrapper ends its span in `__del__`.
     del response
-
-    import gc
-
-    _ = gc.collect()
 
     spans = span_exporter.get_finished_spans()
 
@@ -586,9 +584,6 @@ def test_chat_streaming_exception_during_consumption(
     except Exception as e:
         # Force cleanup by deleting the response object
         del response
-        import gc
-
-        _ = gc.collect()
         # Re-raise to verify the exception was caught
         assert "Simulated interruption" in str(e)
 
@@ -614,8 +609,6 @@ def test_chat_streaming_memory_leak_prevention(
     openai_client: OpenAI,
 ):
     """Test that creating many streams without consuming them doesn't cause memory leaks"""
-    import gc
-    import weakref
 
     initial_spans = len(span_exporter.get_finished_spans())
 
@@ -630,8 +623,6 @@ def test_chat_streaming_memory_leak_prevention(
     weak_ref = weakref.ref(response)
 
     del response
-
-    _ = gc.collect()
 
     # Verify object was garbage collected
     assert weak_ref() is None, "Stream object was not garbage collected"
