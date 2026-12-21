@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 from typing import TypedDict
 from unittest.mock import patch
 
@@ -457,3 +459,18 @@ def test_evaluation_initialize_url_parsing():
             assert call_args["project_api_key"] == "test-key", (
                 f"Test '{test_case['name']}': project_api_key mismatch"
             )
+
+
+def test_import_lmnr_does_not_import_litellm():
+    """`LaminarLiteLLMCallback` is exported lazily: `import lmnr` must not pull in litellm."""
+    code = (
+        "import sys, lmnr\n"
+        "assert 'litellm' not in sys.modules, 'import lmnr imported litellm'\n"
+        "from lmnr import LaminarLiteLLMCallback\n"
+        "assert LaminarLiteLLMCallback.__name__ == 'LaminarLiteLLMCallback'\n"
+        "assert 'LaminarLiteLLMCallback' in lmnr.__all__\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
