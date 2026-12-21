@@ -91,6 +91,7 @@ dev = [
   "skyvern==1.0.48",
   "temporalio==1.31.0",
   "typesafe-sdk==0.7.0",
+  # TODO(vcrpy 10): on bump, drop the `TODO(vcrpy 10)` workarounds in tests/ (tests/AGENTS.md).
   "vcrpy==9.4.2",
 ]
 

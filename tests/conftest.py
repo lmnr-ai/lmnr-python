@@ -83,6 +83,8 @@ def span_exporter() -> SpanExporter:
     # cassette its connection runs vcrpy's `force_reset()`, which can put a
     # closed cassette's patches back (tests/AGENTS.md, "VCR patches that
     # outlive their cassette"). Local-only mode runs without one too.
+    # TODO(vcrpy 10): temporary workaround for vcrpy 9's cross-thread
+    # `force_reset()` race; remove this block when bumping vcrpy to 10.
     wrapper = get_tracer_wrapper()
     assert wrapper is not None
     if wrapper.log_processor is not None:

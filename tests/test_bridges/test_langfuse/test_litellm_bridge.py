@@ -26,7 +26,11 @@ def _offline(provider: TracerProvider) -> TracerProvider:
     `LANGFUSE_HOST`); its thread would keep sending over HTTP during later
     tests, which can leak VCR patches (tests/AGENTS.md). Export in memory
     instead; the test shuts the provider down, so it must never be the global
-    one (the session's Laminar provider)."""
+    one (the session's Laminar provider).
+
+    TODO(vcrpy 10): temporary workaround for vcrpy 9's cross-thread
+    `force_reset()` race; remove this helper, its calls and the provider
+    shutdowns when bumping vcrpy to 10."""
     assert provider is not trace.get_tracer_provider()
     replace_span_exporters(provider, InMemorySpanExporter())
     return provider

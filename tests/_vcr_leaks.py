@@ -11,6 +11,10 @@ originals are put back, so the rest of the run is unaffected.
 The originals are the ones vcrpy itself saved when `vcr.patch` was imported,
 so "leaked" means exactly "not what VCR restores on exit". Covered: httpx,
 httpx2, aiohttp and `http.client`, the clients this suite's tests and SDKs use.
+
+The leaks seen so far all came from vcrpy 9's cross-thread `force_reset()` race
+(tests/AGENTS.md), which vcrpy 10 fixes. The workarounds for it are marked
+`TODO(vcrpy 10)` and go with that bump; this check stays as a cheap guard.
 """
 
 from __future__ import annotations
