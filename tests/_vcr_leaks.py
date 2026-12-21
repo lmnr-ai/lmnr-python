@@ -18,9 +18,16 @@ from __future__ import annotations
 import importlib
 import inspect
 import threading
+from types import ModuleType
 from typing import Any
 
-import vcr.patch as vcr_patch
+vcr_patch: ModuleType | None
+try:
+    import vcr.patch as vcr_patch
+except ImportError:
+    # The Harbor adapter job runs `tests/` without dev dependencies: no vcrpy,
+    # so no cassettes to leak, and the check does nothing.
+    vcr_patch = None
 
 # (module, attribute path on it, name of vcrpy's saved original in vcr.patch)
 _TRANSPORTS: list[tuple[str, str, str]] = [
@@ -46,6 +53,8 @@ _TARGETS: list[tuple[str, str, str]] = [
 def _resolve() -> list[tuple[str, Any, str, Any]]:
     """(label, owner, attribute, original) for every target installed here."""
     resolved: list[tuple[str, Any, str, Any]] = []
+    if vcr_patch is None:
+        return resolved
     for module_name, path, original_name in _TARGETS:
         original = getattr(vcr_patch, original_name, None)
         if original is None:
