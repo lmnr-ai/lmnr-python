@@ -1067,3 +1067,115 @@ def test_disable_tracing_skipped_middle_span(
         str(uuid.UUID(int=child_span_id)),  # Disabled span ID is included
         str(uuid.UUID(int=_ctx(grandchild_span).span_id)),
     )
+
+
+def test_use_span_set_attributes(span_exporter: InMemorySpanExporter):
+    span = Laminar.start_span("test", input="my_input")
+
+    with Laminar.use_span(span, end_on_exit=True):
+        Laminar.set_span_attributes(
+            {
+                Attributes.PROVIDER: "openai",
+                Attributes.REQUEST_MODEL: "gpt-4o-date-version",
+                Attributes.RESPONSE_MODEL: "gpt-4o",
+                Attributes.INPUT_TOKEN_COUNT: 100,
+                Attributes.OUTPUT_TOKEN_COUNT: 200,
+            },
+        )
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "test"
+    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == "my_input"
+
+    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
+    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4o-date-version"
+    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gpt-4o"
+    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 100
+    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 200
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
+
+
+def test_session_id(span_exporter: InMemorySpanExporter):
+    with Laminar.start_as_current_span("test"):
+        Laminar.set_trace_session_id("123")
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert (spans[0].attributes or {})["lmnr.association.properties.session_id"] == "123"
+    assert spans[0].name == "test"
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
+
+
+def test_metadata(span_exporter: InMemorySpanExporter):
+    with Laminar.start_as_current_span("test"):
+        Laminar.set_trace_metadata({"foo": "bar"})
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert (spans[0].attributes or {})["lmnr.association.properties.metadata.foo"] == "bar"
+    assert spans[0].name == "test"
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
+
+
+def test_span_context_ser_de(span_exporter: InMemorySpanExporter):
+    def foo(context: str):
+        parent_span_context = Laminar.deserialize_span_context(context)
+        with Laminar.start_as_current_span("inner", parent_span_context=parent_span_context):
+            pass
+
+    span = Laminar.start_span("test")
+    span_context = Laminar.serialize_span_context(span)
+    assert span_context is not None
+    foo(span_context)
+    span.end()
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 2
+    inner_span = next(span for span in spans if span.name == "inner")
+    outer_span = next(span for span in spans if span.name == "test")
+
+    assert (inner_span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (inner_span.attributes or {})["lmnr.span.path"] == ("test", "inner")
+    assert (inner_span.attributes or {})["lmnr.span.ids_path"] == (
+        str(uuid.UUID(int=_ctx(outer_span).span_id)),
+        str(uuid.UUID(int=_ctx(inner_span).span_id)),
+    )
+    assert _ctx(inner_span).trace_id == _ctx(outer_span).trace_id
+    assert _parent(inner_span).span_id == _ctx(outer_span).span_id
+
+
+def test_add_span_tags(span_exporter: InMemorySpanExporter):
+    with Laminar.start_as_current_span("test"):
+        Laminar.add_span_tags(["bar", "baz", "foo"])
+        Laminar.add_span_tags(["qux", "bar"])
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert sorted(
+        cast(list[str], (spans[0].attributes or {})["lmnr.association.properties.tags"])
+    ) == [
+        "bar",
+        "baz",
+        "foo",
+        "qux",
+    ]
+
+
+def test_set_span_tags_add_span_tags(span_exporter: InMemorySpanExporter):
+    with Laminar.start_as_current_span("test"):
+        Laminar.set_span_tags(["bar", "baz"])
+        Laminar.add_span_tags(["qux", "bar"])
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert sorted(
+        cast(list[str], (spans[0].attributes or {})["lmnr.association.properties.tags"])
+    ) == [
+        "bar",
+        "baz",
+        "qux",
+    ]

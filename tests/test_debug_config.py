@@ -356,3 +356,15 @@ def test_build_from_context_none_when_no_session():
 
 def test_build_from_context_none_when_block_absent():
     assert build_debug_config_from_context(None) is None
+
+
+def test_local_origin_and_session_minted_from_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LMNR_DEBUG", "true")
+    config = build_debug_config()
+    assert config is not None
+    assert config.local_origin is True
+    assert config.session_minted is True

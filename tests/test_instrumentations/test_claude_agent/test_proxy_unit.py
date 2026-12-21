@@ -531,3 +531,72 @@ def test_wrap_client_init_does_not_double_wrap_subprocess_transport():
     # (SubprocessCLITransport is already globally wrapped to avoid double wrapping)
     assert mock_transport.connect == original_connect
     assert not hasattr(mock_transport, "__lmnr_wrapped")
+
+
+def test_setup_proxy_env(
+    monkeypatch: pytest.MonkeyPatch,
+    clean_env: dict[str, str],
+):
+    """Test setting up proxy environment."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+
+    snapshot = claude_utils.setup_proxy_env("http://127.0.0.1:45667")
+
+    assert snapshot["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
+    assert os.environ["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:45667"
+    assert os.environ["ANTHROPIC_ORIGINAL_BASE_URL"] == "https://api.anthropic.com"
+
+
+def test_release_port():
+    """Test port release."""
+    port = claude_proxy._allocate_port()
+    assert port in claude_proxy._ALLOCATED_PORTS
+
+    claude_proxy.release_port(port)
+    assert port not in claude_proxy._ALLOCATED_PORTS
+
+
+def test_start_proxy_with_explicit_target_url(
+    monkeypatch: pytest.MonkeyPatch,
+    clean_env: dict[str, str],
+):
+    """Test starting proxy with explicit target_url."""
+    from lmnr_claude_code_proxy import ProxyServer
+
+    proxy = claude_proxy.LaminarProxyServer(ProxyServer(port=45401), allocated_port=45401)
+
+    with (
+        patch.object(proxy, "run_server") as mock_run,
+        patch.object(claude_proxy, "wait_for_port", return_value=True),
+    ):
+        url = claude_proxy.start_proxy(proxy, target_url="https://custom.anthropic.com")
+
+        assert url == "http://127.0.0.1:45401"
+        mock_run.assert_called_once_with("https://custom.anthropic.com")
+
+
+def test_publish_span_context_to_proxy():
+    """Test publishing span context to a proxy."""
+    from lmnr_claude_code_proxy import ProxyServer
+
+    proxy = claude_proxy.LaminarProxyServer(ProxyServer(port=45405), allocated_port=45405)
+
+    with patch.object(proxy, "set_current_trace") as mock_set:
+        claude_proxy.publish_span_context_to_proxy(
+            proxy=proxy,
+            trace_id="trace123",
+            span_id="span456",
+            project_api_key="key789",
+            span_path=["root", "child"],
+            span_ids_path=["id1", "id2"],
+            laminar_url="https://api.lmnr.ai",
+        )
+
+        mock_set.assert_called_once_with(
+            trace_id="trace123",
+            span_id="span456",
+            project_api_key="key789",
+            span_path=["root", "child"],
+            span_ids_path=["id1", "id2"],
+            laminar_url="https://api.lmnr.ai",
+        )

@@ -1377,3 +1377,14 @@ def test_agent_loop_with_tools(span_exporter: InMemorySpanExporter):
             ancestor = by_id[ancestor.parent.span_id]
         assert ancestor is root
     assert context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY) is None
+
+
+def test_thread_id_is_conversation_id(span_exporter: InMemorySpanExporter):
+    graph = _build_graph()
+    _ = graph.invoke(  # pyright: ignore[reportUnknownMemberType]
+        {"messages": [HumanMessage(content="hi")]},
+        config={"configurable": {"thread_id": "thread-1"}},
+    )
+
+    workflow_span = _span(span_exporter.get_finished_spans(), "LangGraph.workflow")
+    assert _attrs(workflow_span)["gen_ai.conversation.id"] == "thread-1"

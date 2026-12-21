@@ -301,6 +301,39 @@ class TestSyncClientRetryLogic:
             call_args = mock_post.call_args
             assert f"/v1/evals/{eval_id}/datapoints" in call_args[0][0]
 
+    def test_save_datapoints_retry_on_413(
+        self, sync_client: LaminarClient, sample_datapoints: list[PartialEvaluationDatapoint]
+    ):
+        """Test retry logic when 413 Payload Too Large is returned."""
+        eval_id = uuid.uuid4()
+
+        # Mock 413 response first, then 200 on retry
+        mock_response_413 = MagicMock()
+        mock_response_413.status_code = 413
+
+        mock_response_200 = MagicMock()
+        mock_response_200.status_code = 200
+
+        # Patch the constant for testing to avoid large memory usage
+        with (
+            patch(
+                "lmnr.sdk.client.synchronous.resources.evals.INITIAL_EVALUATION_DATAPOINT_MAX_DATA_LENGTH",
+                1000,
+            ),
+            patch.object(
+                sync_client.evals._client,
+                "post",
+                side_effect=[mock_response_413, mock_response_200],
+            ) as mock_post,
+        ):
+            sync_client.evals.save_datapoints(eval_id, sample_datapoints)
+
+            # Should be called twice (initial + 1 retry)
+            assert mock_post.call_count == 2
+            # Verify both calls were made to the correct endpoint
+            for call in mock_post.call_args_list:
+                assert f"/v1/evals/{eval_id}/datapoints" in call[0][0]
+
     def test_save_datapoints_multiple_retries(
         self, sync_client: LaminarClient, sample_datapoints: list[PartialEvaluationDatapoint]
     ):
@@ -362,6 +395,36 @@ class TestSyncClientRetryLogic:
 
             # Should be called initial + max_retries times (21 total with default max_retries=20)
             assert mock_post.call_count == 21
+
+    def test_save_datapoints_length_becomes_zero(
+        self, sync_client: LaminarClient, sample_datapoints: list[PartialEvaluationDatapoint]
+    ):
+        """Test that ValueError is raised when data length becomes 0."""
+        eval_id = uuid.uuid4()
+
+        # Mock 413 response every time
+        mock_response_413 = MagicMock()
+        mock_response_413.status_code = 413
+
+        # Start with very small initial length so it quickly becomes 0
+        with (
+            patch(
+                "lmnr.sdk.client.synchronous.resources.evals.INITIAL_EVALUATION_DATAPOINT_MAX_DATA_LENGTH",
+                2,
+            ),
+            patch.object(sync_client.evals, "_retry_save_datapoints") as mock_retry,
+        ):
+            mock_retry.side_effect = ValueError("Error saving evaluation datapoints")
+
+            with patch.object(
+                sync_client.evals._client, "post", return_value=mock_response_413
+            ) as mock_post:
+                with pytest.raises(ValueError, match="Error saving evaluation datapoints"):
+                    sync_client.evals.save_datapoints(eval_id, sample_datapoints)
+
+                # Should be called once (initial call gets 413, then retry method is called)
+                assert mock_post.call_count == 1
+                mock_retry.assert_called_once_with(eval_id, sample_datapoints, None)
 
     def test_save_datapoints_other_error_codes(
         self, sync_client: LaminarClient, sample_datapoints: list[PartialEvaluationDatapoint]
@@ -573,6 +636,41 @@ class TestAsyncClientRetryLogic:
             assert f"/v1/evals/{eval_id}/datapoints" in call_args[0][0]
 
     @pytest.mark.asyncio
+    async def test_save_datapoints_retry_on_413(
+        self, async_client: AsyncLaminarClient, sample_datapoints: list[PartialEvaluationDatapoint]
+    ):
+        """Test retry logic when 413 Payload Too Large is returned."""
+        eval_id = uuid.uuid4()
+
+        # Mock 413 response first, then 200 on retry
+        mock_response_413 = MagicMock()
+        mock_response_413.status_code = 413
+
+        mock_response_200 = MagicMock()
+        mock_response_200.status_code = 200
+
+        # Patch the constant for testing to avoid large memory usage
+        with (
+            patch(
+                "lmnr.sdk.client.asynchronous.resources.evals.INITIAL_EVALUATION_DATAPOINT_MAX_DATA_LENGTH",
+                1000,
+            ),
+            patch.object(
+                async_client.evals._client,
+                "post",
+                new_callable=AsyncMock,
+                side_effect=[mock_response_413, mock_response_200],
+            ) as mock_post,
+        ):
+            await async_client.evals.save_datapoints(eval_id, sample_datapoints)
+
+            # Should be called twice (initial + 1 retry)
+            assert mock_post.call_count == 2
+            # Verify both calls were made to the correct endpoint
+            for call in mock_post.call_args_list:
+                assert f"/v1/evals/{eval_id}/datapoints" in call[0][0]
+
+    @pytest.mark.asyncio
     async def test_save_datapoints_multiple_retries(
         self, async_client: AsyncLaminarClient, sample_datapoints: list[PartialEvaluationDatapoint]
     ):
@@ -639,6 +737,43 @@ class TestAsyncClientRetryLogic:
 
             # Should be called initial + max_retries times (21 total with default max_retries=20)
             assert mock_post.call_count == 21
+
+    @pytest.mark.asyncio
+    async def test_save_datapoints_length_becomes_zero(
+        self, async_client: AsyncLaminarClient, sample_datapoints: list[PartialEvaluationDatapoint]
+    ):
+        """Test that ValueError is raised when data length becomes 0."""
+        eval_id = uuid.uuid4()
+
+        # Mock 413 response every time
+        mock_response_413 = MagicMock()
+        mock_response_413.status_code = 413
+
+        # Start with very small initial length so it quickly becomes 0
+        # Override the _retry_save_datapoints method to use the patched constant
+        with (
+            patch(
+                "lmnr.sdk.client.asynchronous.resources.evals.INITIAL_EVALUATION_DATAPOINT_MAX_DATA_LENGTH",
+                2,
+            ),
+            patch.object(
+                async_client.evals, "_retry_save_datapoints", new_callable=AsyncMock
+            ) as mock_retry,
+        ):
+            mock_retry.side_effect = ValueError("Error saving evaluation datapoints")
+
+            with patch.object(
+                async_client.evals._client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=mock_response_413,
+            ) as mock_post:
+                with pytest.raises(ValueError, match="Error saving evaluation datapoints"):
+                    await async_client.evals.save_datapoints(eval_id, sample_datapoints)
+
+                # Should be called once (initial call gets 413, then retry method is called)
+                assert mock_post.call_count == 1
+                mock_retry.assert_called_once_with(eval_id, sample_datapoints, None)
 
     @pytest.mark.asyncio
     async def test_save_datapoints_other_error_codes(

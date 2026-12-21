@@ -441,3 +441,14 @@ async def test_eval_task_ids_follow_source_index_and_pulled_task_id(
         if isinstance(dp, EvaluationResultDatapoint)
     )
     assert task_ids == ["2", "2", "pulled"]
+
+
+def test_shuffle_deterministic_same_seed():
+    ds = InMemoryDataset([make_dp(i) for i in range(10)])
+    assert values(ds.shuffle(seed=42)) == values(ds.shuffle(seed=42))
+
+
+def test_source_dataset_through_chain():
+    base = LaminarDataset(id=uuid.uuid4())
+    chained = base.shuffle(seed=1).take(2).select([0])
+    assert chained.source_dataset() is base

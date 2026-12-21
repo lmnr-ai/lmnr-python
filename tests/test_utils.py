@@ -740,3 +740,113 @@ def test_unwrap_container_is_the_single_source_of_truth_for_containers():
         out = json_dumps({"keep": "me", "c": wrap({(0, 1): "x"})})
         assert '"keep":"me"' in out.replace(", ", ",")
         assert "(0, 1)" in out
+
+
+def test_json_dumps_mixed_nested_types():
+    """Test complex nested structures with different types"""
+    dataclass_obj = SimpleDataClass(name="dataclass", value=2)
+
+    complex_data = {
+        "list": [1, 2, 3],
+        "tuple": (4, 5, 6),
+        "set": {7, 8, 9},
+        "nested_dict": {"inner_list": [10, 11, 12], "inner_tuple": (13, 14, 15)},
+        "dataclass": dataclass_obj,
+    }
+
+    result = json_dumps(complex_data)
+    parsed = json.loads(result)
+
+    # Verify structure
+    assert parsed["list"] == [1, 2, 3]
+    assert parsed["tuple"] == [4, 5, 6]
+    assert set(parsed["set"]) == {7, 8, 9}
+    assert parsed["nested_dict"]["inner_list"] == [10, 11, 12]
+    assert parsed["nested_dict"]["inner_tuple"] == [13, 14, 15]
+    assert parsed["dataclass"]["name"] == "dataclass"
+    assert parsed["dataclass"]["value"] == 2
+
+
+def test_json_dumps_empty_containers():
+    """Test empty containers"""
+    result = json_dumps([])
+    parsed = json.loads(result)
+    assert parsed == []
+
+    result = json_dumps({})
+    parsed = json.loads(result)
+    assert parsed == {}
+
+    result = json_dumps(())
+    parsed = json.loads(result)
+    assert parsed == []  # Tuples become lists in JSON
+
+    result = json_dumps(set())
+    parsed = json.loads(result)
+    assert parsed == []  # Sets become lists in JSON
+
+
+def test_json_dumps_fallback_hierarchy():
+    """Test the complete fallback hierarchy"""
+    # Test with different types of objects to verify fallback behavior
+
+    # These should fail completely and return "{}"
+    failing_cases = [
+        FailingStr("test1"),  # __str__ fails, __repr__ works but encoder might not use it
+        FailingBoth("test3"),  # Both __str__ and __repr__ fail
+        ComplexFailingObject(99),  # Both __str__ and __repr__ fail
+    ]
+
+    for obj in failing_cases:
+        result = json_dumps(cast(Any, obj))
+        # Should produce the fallback empty JSON object
+        assert result == "{}"
+
+    # This should succeed using __str__ method
+    succeeding_case = FailingRepr("test2")  # __repr__ fails but __str__ works
+    result = json_dumps(cast(Any, succeeding_case))
+    parsed = json.loads(result)
+    assert isinstance(parsed, str)
+    assert "FailingRepr with name: test2" in parsed
+
+
+def test_json_dumps_mixed_failing_and_working():
+    """Test mix of working and failing objects"""
+    simple_dc = SimpleDataClass(name="working", value=100)
+    failing_obj = FailingBoth("mixed_test")
+
+    # Any failing object in the structure causes the entire serialization to fail
+    mixed_data = {
+        "dataclass": simple_dc,
+        "failing": failing_obj,
+        "normal_list": [1, 2, 3],
+    }
+
+    result = json_dumps(mixed_data)
+    # Should return the fallback empty object
+    assert json.loads(result) == {
+        "dataclass": {"name": "working", "value": 100},
+        "failing": {},
+        "normal_list": [1, 2, 3],
+    }
+
+
+def test_format_id_clear_behavior():
+    """Test that format_id has clear, predictable behavior for each input type."""
+    # UUID objects -> string representation
+    test_uuid = uuid.uuid4()
+    assert format_id(test_uuid) == str(test_uuid)
+
+    # Integers -> UUID from integer -> string
+    test_int = 42
+    result = format_id(test_int)
+    expected = str(uuid.UUID(int=test_int))
+    assert result == expected
+
+    # Valid UUID strings -> returned as-is (after validation)
+    valid_uuid_str = "12345678-1234-5678-9abc-123456789abc"
+    assert format_id(valid_uuid_str) == valid_uuid_str
+
+    # Invalid strings -> ValueError (no guessing)
+    with pytest.raises(ValueError):
+        _formatted = format_id("not a uuid at all")

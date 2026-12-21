@@ -311,3 +311,43 @@ def test_subprocess_transport_removes_proxy_vars_from_os_environ(monkeypatch: Mo
         assert "HTTPS_PROXY" in context["original_env"]
         assert context["original_env"]["HTTP_PROXY"] == "http://corporate-proxy.example.com:8080"
         assert context["original_env"]["HTTPS_PROXY"] == "https://corporate-proxy.example.com:8443"
+
+
+def test_https_proxy_takes_highest_priority(monkeypatch: MonkeyPatch):
+    """Test that HTTPS_PROXY has highest priority in target URL resolution."""
+    monkeypatch.setenv("HTTPS_PROXY", "https://corporate-proxy.example.com:8443")
+    monkeypatch.setenv("HTTP_PROXY", "http://other-proxy.example.com:8080")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://custom.anthropic.com")
+    monkeypatch.setenv("CLAUDE_CODE_USE_FOUNDRY", "1")
+    monkeypatch.setenv("ANTHROPIC_FOUNDRY_BASE_URL", "https://foundry.example.com")
+
+    target_url = claude_utils.resolve_target_url_from_env({})
+    assert target_url == "https://corporate-proxy.example.com:8443"
+
+
+def test_http_proxy_priority_over_third_party(monkeypatch: MonkeyPatch):
+    """Test that HTTP_PROXY takes priority over third-party URLs."""
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://corporate-proxy.example.com:8080")
+    monkeypatch.setenv("CLAUDE_CODE_USE_FOUNDRY", "1")
+    monkeypatch.setenv("ANTHROPIC_FOUNDRY_BASE_URL", "https://foundry.example.com")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://custom.anthropic.com")
+
+    target_url = claude_utils.resolve_target_url_from_env({})
+    assert target_url == "http://corporate-proxy.example.com:8080"
+
+
+def test_https_proxy_from_options_env(monkeypatch: MonkeyPatch):
+    """Test that HTTPS_PROXY from options.env takes priority."""
+    # Set some conflicting values in os.environ
+    monkeypatch.setenv("HTTP_PROXY", "http://system-proxy.example.com")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://system.anthropic.com")
+
+    # options.env should take precedence
+    env_dict = {
+        "HTTPS_PROXY": "https://transport-proxy.example.com:8443",
+        "ANTHROPIC_BASE_URL": "https://transport.anthropic.com",
+    }
+
+    target_url = claude_utils.resolve_target_url_from_env(env_dict)
+    assert target_url == "https://transport-proxy.example.com:8443"

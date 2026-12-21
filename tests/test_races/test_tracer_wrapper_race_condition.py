@@ -35,6 +35,51 @@ class TestTracerWrapperRaceCondition:
         """Drop the tracer singleton to ensure clean state."""
         reset_tracing()
 
+    def test_concurrent_initialization_and_flush_must_succeed(self):
+        """Test that concurrent initialization and flush operations succeed without race conditions."""
+        results: list[str] = []
+        exceptions: list[str] = []
+
+        def initialize_and_flush(thread_id: int) -> bool:
+            """Simulate initialization and immediate flush."""
+            try:
+                exporter = InMemorySpanExporter()
+
+                _wrapper = init_tracing(
+                    project_api_key=f"race-test-key-{thread_id}",
+                    disable_batch=True,
+                    exporter=exporter,
+                    timeout_seconds=1,
+                )
+
+                result = flush_tracing()
+                results.append(f"Thread-{thread_id}: {result}")
+                return result
+
+            except AttributeError as e:
+                exception_msg = f"Thread-{thread_id}: RACE CONDITION - {e!s}"
+                exceptions.append(exception_msg)
+                raise AssertionError(exception_msg) from e
+            except Exception as e:
+                exception_msg = f"Thread-{thread_id}: {type(e).__name__} - {e!s}"
+                exceptions.append(exception_msg)
+                raise AssertionError(exception_msg) from e
+
+        with ThreadPoolExecutor(max_workers=10) as executor:
+            futures = [executor.submit(initialize_and_flush, i) for i in range(10)]
+
+            for future in as_completed(futures):
+                try:
+                    _res = future.result()
+                except AssertionError:
+                    # print debugging info before re-raising
+                    print(f"Results so far: {results}")
+                    print(f"Exceptions: {exceptions}")
+                    raise
+
+        assert len(results) == 10, f"Expected 10 successful results, got {len(results)}: {results}"
+        assert len(exceptions) == 0, f"No exceptions should occur, but got: {exceptions}"
+
     def test_flush_before_init_returns_false(self):
         """Lifecycle calls on an uninitialized tracer must return False, never
         raise. This used to be reachable as a genuine race (the singleton was
@@ -128,3 +173,57 @@ class TestTracerWrapperRaceCondition:
             f"Should only create one instance, got {len(unique_instances)}: {unique_instances}"
         )
         assert len(results) == 15, f"All threads should succeed: {len(results)}/15"
+
+    def test_stress_singleton_pattern(self):
+        """Stress test the singleton pattern under extreme concurrent load."""
+        results: list[str] = []
+        exceptions: list[str] = []
+        barrier = threading.Barrier(20)  # Synchronize thread starts
+
+        def stress_singleton(thread_id: int) -> bool:
+            """Stress test singleton creation and usage."""
+            try:
+                # Wait for all threads to be ready
+                _idx = barrier.wait()
+
+                # All threads try to create/use singleton simultaneously
+                exporter = InMemorySpanExporter()
+                _wrapper = init_tracing(
+                    project_api_key=f"stress-{thread_id}",
+                    disable_batch=True,
+                    exporter=exporter,
+                    timeout_seconds=1,
+                )
+
+                # Immediate operations on the singleton
+                initialized = is_tracing_initialized()
+                flush_result = flush_tracing()
+
+                results.append(f"Stress-{thread_id}: init={initialized}, flush={flush_result}")
+                return flush_result
+
+            except AttributeError as e:
+                if "span_processor" in str(e):
+                    exception_msg = f"Stress-{thread_id}: SINGLETON RACE - {e!s}"
+                    exceptions.append(exception_msg)
+                    raise AssertionError(exception_msg) from e
+                raise
+            except Exception as e:
+                exception_msg = f"Stress-{thread_id}: STRESS ERROR - {e!s}"
+                exceptions.append(exception_msg)
+                raise AssertionError(exception_msg) from e
+
+        # Create many threads that all start simultaneously
+        with ThreadPoolExecutor(max_workers=20) as executor:
+            futures = [executor.submit(stress_singleton, i) for i in range(20)]
+
+            for future in as_completed(futures):
+                try:
+                    _res = future.result()
+                except AssertionError:
+                    print(f"Stress results: {results}")
+                    print(f"Stress exceptions: {exceptions}")
+                    raise
+
+        assert len(results) == 20, f"All stress operations should succeed: {len(results)}/20"
+        assert len(exceptions) == 0, f"No singleton race conditions: {exceptions}"

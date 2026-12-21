@@ -687,3 +687,20 @@ def test_deepagents_initializer_returns_none_when_langchain_missing(
     monkeypatch.setattr(inits, "is_package_installed", only_deepagents)
     result = inits.DeepagentsInstrumentorInitializer().init_instrumentor()
     assert result is None
+
+
+def test_deepagents_auto_enabled_removes_langchain_and_langgraph():
+    # When deepagents is installed, the default instrument set keeps
+    # DEEPAGENTS and drops LANGCHAIN/LANGGRAPH. This is the contract
+    # codified in `_DEEPAGENTS_NOISE_CONFLICTS` and relied on by
+    # `init_instrumentations`.
+    from lmnr.opentelemetry_lib.tracing.instruments import (
+        _DEEPAGENTS_NOISE_CONFLICTS,
+        Instruments,
+    )
+
+    assert Instruments.LANGCHAIN in _DEEPAGENTS_NOISE_CONFLICTS
+    assert Instruments.LANGGRAPH in _DEEPAGENTS_NOISE_CONFLICTS
+    # DEEPAGENTS must NOT be in the noise-conflicts set — it's the one
+    # instrument we want to KEEP.
+    assert Instruments.DEEPAGENTS not in _DEEPAGENTS_NOISE_CONFLICTS
