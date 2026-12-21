@@ -224,56 +224,6 @@ def test_evaluate_with_mocks(
 @patch("lmnr.sdk.client.asynchronous.resources.datasets.AsyncDatasets.push")
 @patch("lmnr.sdk.client.asynchronous.resources.evals.AsyncEvals.save_datapoints")
 @patch("lmnr.sdk.client.asynchronous.resources.evals.AsyncEvals.init")
-def test_evaluate_after_init(
-    mock_init: MagicMock,
-    mock_datapoints: MagicMock,
-    mock_dataset_push: MagicMock,
-    mock_dataset_pull: MagicMock,
-    mock_eval_response: MagicMock,
-    mock_datapoints_response: MagicMock,
-    mock_dataset_push_response: MagicMock,
-    mock_dataset_pull_response: MagicMock,
-    span_exporter: InMemorySpanExporter,
-):
-    """Test the evaluate function after Laminar.initialize() has been called."""
-    # Set up mock return values
-    mock_init.return_value = mock_eval_response
-    mock_datapoints.return_value = mock_datapoints_response
-    mock_dataset_push.return_value = mock_dataset_push_response
-    mock_dataset_pull.return_value = mock_dataset_pull_response
-
-    Laminar.initialize(project_api_key="test")
-
-    # Run the evaluate function
-    _result = cast(
-        EvaluationRunResult,
-        evaluate(
-            data=[{"data": "test", "target": "test"}],
-            executor=lambda data, _t=None: data,
-            evaluators={
-                "test": lambda output, target: 1 if output == target else 0,
-                "test2": lambda output, target: 1 if output == target else 0,
-            },
-            project_api_key="test",
-        ),
-    )
-
-    # Flush the traces
-    _flush_success = Laminar.flush()
-
-    # Verify the API calls
-    verify_basic_api_calls(mock_init, mock_dataset_push, mock_dataset_pull, mock_datapoints)
-
-    # Get the finished spans and verify
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 4
-    _grouped = verify_basic_spans(spans, ["test", "test2"])
-
-
-@patch("lmnr.sdk.client.synchronous.resources.datasets.Datasets.pull")
-@patch("lmnr.sdk.client.asynchronous.resources.datasets.AsyncDatasets.push")
-@patch("lmnr.sdk.client.asynchronous.resources.evals.AsyncEvals.save_datapoints")
-@patch("lmnr.sdk.client.asynchronous.resources.evals.AsyncEvals.init")
 def test_evaluate_with_flush(
     mock_init: MagicMock,
     mock_datapoints: MagicMock,

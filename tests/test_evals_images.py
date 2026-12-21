@@ -22,6 +22,8 @@ import pytest
 from lmnr.evals import EvalConfigError, EvalRunner, Image
 from lmnr.evals.image import APP_STAGE, PNPM_VERSION, UV_IMAGE, compile_image
 
+pytestmark = pytest.mark.usefixtures("isolated_eval_imports")
+
 DATA = Path(__file__).parent / "data"
 PROJECT = DATA / "evals_project"
 ROOT = PROJECT / "evals"

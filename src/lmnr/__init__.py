@@ -1,5 +1,8 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from .opentelemetry_lib.bridges import Bridge
-from .opentelemetry_lib.litellm import LaminarLiteLLMCallback
 from .opentelemetry_lib.tracing.attributes import Attributes
 from .opentelemetry_lib.tracing.default_initializers import (
     register_default_initializers,
@@ -21,6 +24,9 @@ from .sdk.types import (
     MaskInputOptions,
     SessionRecordingOptions,
 )
+
+if TYPE_CHECKING:
+    from .opentelemetry_lib.litellm import LaminarLiteLLMCallback
 
 # Registered here, outside the instruments <-> instrumentors <-> Laminar import
 # loop; see `tracing/default_initializers.py`.
@@ -48,3 +54,14 @@ __all__ = [
     "get_tracer",
     "observe",
 ]
+
+
+def __getattr__(name: str):
+    # `LaminarLiteLLMCallback` is a deprecated no-op that subclasses litellm's
+    # `CustomLogger` when litellm is installed, so importing it eagerly made
+    # `import lmnr` import all of litellm (~1.5 s). Load it on first access only.
+    if name == "LaminarLiteLLMCallback":
+        from .opentelemetry_lib.litellm import LaminarLiteLLMCallback
+
+        return LaminarLiteLLMCallback
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

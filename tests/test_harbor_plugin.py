@@ -1167,27 +1167,6 @@ async def test_cancelled_trial_with_rewards_has_no_scores(
     assert cancelled.scores == {}
     assert (cancelled.metadata or {})["cancelled"] is True
     assert later_dp.scores == {"reward": 0}
-
-
-@pytest.mark.asyncio
-async def test_cancelled_trial_has_no_scores(
-    span_exporter: InMemorySpanExporter,
-    client: MagicMock,
-    tmp_path: Path,
-):
-    job = FakeJob(tmp_path / "job")
-    task_dir = make_task_dir(tmp_path, "t")
-    plugin = LaminarPlugin(project_api_key="test_key")
-    await plugin.on_job_start(job)
-    event = make_event(job, task_dir, "t1")
-    await job.emit("start", event)
-    await job.emit("cancel", event)
-    await job.emit("end", event)
-    await plugin.on_job_end(SimpleNamespace())
-
-    full = saved_datapoints(client)[-1]
-    assert full.scores == {}
-    assert full.metadata["cancelled"] is True
     root = spans_by_name(span_exporter)["t1"][0]
     assert root.status.status_code == StatusCode.ERROR
 
@@ -1588,22 +1567,6 @@ async def test_failed_evaluation_init_closes_client(
 
 
 @pytest.mark.asyncio
-async def test_initialize_does_not_take_over_global_tracer_provider(client, tmp_path: Path):
-    # Libraries in the Harbor process that trace with the global provider (the
-    # Daytona SDK) must not export a trace per call into the project.
-    plugin = LaminarPlugin(project_api_key="test_key")
-    with (
-        patch.object(Laminar, "is_initialized", return_value=False),
-        patch.object(Laminar, "initialize") as initialize,
-    ):
-        await plugin.on_job_start(FakeJob(tmp_path / "job"))
-    assert initialize.call_args.kwargs["set_global_tracer_provider"] is False
-    assert initialize.call_args.kwargs["instruments"] == set()
-    assert "disabled_instruments" not in initialize.call_args.kwargs
-    await plugin.on_job_end(SimpleNamespace())
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("import_paths", "eval_runners_only"),
     [
@@ -1635,6 +1598,7 @@ async def test_eval_runner_jobs_instrument_verify(
         assert "instruments" not in kwargs
     else:
         assert kwargs["instruments"] == set()
+        assert "disabled_instruments" not in kwargs
     await plugin.on_job_end(SimpleNamespace())
 
 
@@ -1760,15 +1724,6 @@ async def test_agent_trajectory_path_does_not_make_the_plugin_local_only(client,
 
 
 # -- agent trajectories (LMNR_TRAJECTORY_PATH) ------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_agents_are_asked_to_write_their_trajectory(client, tmp_path: Path):
-    job = FakeJob(tmp_path / "job")
-    plugin = LaminarPlugin(project_api_key="test_key")
-    await plugin.on_job_start(job)
-    assert job.config.agents[0].env == {"LMNR_TRAJECTORY_PATH": AGENT_TRAJECTORY_PATH}
-    await plugin.on_job_end(SimpleNamespace())
 
 
 @pytest.mark.asyncio

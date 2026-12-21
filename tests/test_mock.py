@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import json
 import pickle
-import socket
 import sys
 import threading
 import time
@@ -21,6 +20,7 @@ from urllib.parse import unquote
 import httpx
 import pydantic
 import pytest
+from _net import refused_port, server_url, start_http_server, stop_http_server
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from typing_extensions import override
 
@@ -71,9 +71,8 @@ class FakeServer:
             def log_message(self, format: str, *args: Any) -> None:
                 pass
 
-        self.httpd: ThreadingHTTPServer = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url: str = f"http://127.0.0.1:{self.httpd.server_address[1]}{PREFIX}"
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.httpd: ThreadingHTTPServer = start_http_server(Handler)
+        self.url: str = f"{server_url(self.httpd)}{PREFIX}"
 
     def reply(self, key: str, status: int, body: Any) -> None:
         self.replies.setdefault(key, []).append((status, body))
@@ -104,14 +103,7 @@ def server(mock_env: Any) -> Generator[FakeServer, None, None]:
     fake = FakeServer(["crm.get_customer", "payments.refund", "search.web"])
     mock_env(fake)
     yield fake
-    fake.httpd.shutdown()
-
-
-def closed_port_url() -> tuple[socket.socket, str]:
-    # Bound but not listening: connects are refused (tests/AGENTS.md).
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    return sock, f"http://127.0.0.1:{sock.getsockname()[1]}{PREFIX}"
+    stop_http_server(fake.httpd)
 
 
 # Off by default
@@ -277,7 +269,7 @@ def test_a_slow_server_times_out(mock_env: Any, monkeypatch: pytest.MonkeyPatch)
         _ = slow()
     assert time.monotonic() - started < 2
     fake.post_delay.set()
-    fake.httpd.shutdown()
+    stop_http_server(fake.httpd)
 
 
 # Keys
@@ -355,16 +347,16 @@ async def test_an_async_key_fetch_failing_after_another_succeeded_returns_the_ke
 
 
 def test_unreachable_server_fails_closed_then_retries_after_a_backoff(mock_env: Any):
-    sock, url = closed_port_url()
-    mock_env(url)
-
     @observe(name="anything")
     def f() -> str:
         return "real"
 
-    with pytest.raises(MockedError, match="mock server unreachable \\(ConnectError"):
-        _ = f()
-    sock.close()
+    with refused_port() as port:
+        mock_env(f"http://127.0.0.1:{port}{PREFIX}")
+        with pytest.raises(MockedError, match="mock server unreachable \\(ConnectError") as raised:
+            _ = f()
+    # The token is in the URL; it never appears in errors.
+    assert "t" * 32 not in str(raised.value)
 
     fake = FakeServer(["other"])
     fake.keys_status = [503]
@@ -378,21 +370,7 @@ def test_unreachable_server_fails_closed_then_retries_after_a_backoff(mock_env: 
     time.sleep(client.RETRY_BACKOFF_S + 0.05)
     assert f() == "real"
     assert len(fake.requests) == 2
-    fake.httpd.shutdown()
-
-
-def test_the_token_never_appears_in_errors(mock_env: Any):
-    sock, url = closed_port_url()
-    mock_env(url)
-
-    @observe(name="anything")
-    def f() -> None:
-        pass
-
-    with pytest.raises(MockedError) as raised:
-        f()
-    assert "t" * 32 not in str(raised.value)
-    sock.close()
+    stop_http_server(fake.httpd)
 
 
 # Arguments
@@ -595,7 +573,6 @@ def test_a_value_that_doesnt_fit_the_annotation_is_returned_as_is_with_a_warning
     annotation: str,
     value: Any,
 ):
-    monkeypatch.setattr(intercept.logger, "propagate", True)
     server.respond("crm.get_customer", value)
 
     def get_customer():
@@ -749,7 +726,6 @@ async def test_a_function_returning_an_iterator_gets_one(
 def test_an_annotation_pydantic_cant_handle_returns_the_value_as_is_with_a_warning(
     server: FakeServer, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    monkeypatch.setattr(intercept.logger, "propagate", True)
     server.respond("crm.get_customer", {"id": "cus_1"})
 
     @observe(name="crm.get_customer")
@@ -813,48 +789,49 @@ def test_conformance_case(case_file: str, mock_env: Any):
     finally:
         sys.path[:] = saved_path
     httpd = http_server(reference)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    mock_env(f"http://127.0.0.1:{httpd.server_address[1]}{PREFIX}")
+    threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True).start()
+    try:
+        mock_env(f"{server_url(httpd)}{PREFIX}")
 
-    calls = [
-        call
-        for call in json.loads((cases / case_file).read_text())["calls"]
-        if call["path"].startswith("/fn/")
-        # What this SDK sends: an args array and a kwargs object, always,
-        # and only for listed keys
-        and call["body"]["lang"] == "python"
-        and isinstance(call["body"].get("args"), list)
-        and isinstance(call["body"].get("kwargs"), dict)
-        and unquote(call["path"].removeprefix("/fn/")) in mapping
-    ]
-    if not calls:
-        httpd.shutdown()
-        pytest.skip("no function call this SDK would send")
-    for call in calls:
-        key = unquote(call["path"].removeprefix("/fn/"))
-        args, kwargs = call["body"]["args"], call["body"]["kwargs"]
-        ran: list[tuple[list[Any], dict[str, Any]]] = []
-        observed = observe(name=key)(recording(ran))
-        expected = call["sdk"]
-        if "returns" in expected:
-            assert observed(*args, **kwargs) == expected["returns"]
-            assert ran == []
-        elif "raises" in expected:
-            with pytest.raises(MockedError) as raised:
-                _ = observed(*args, **kwargs)
-            assert raised.value.type == expected["raises"]["type"]
-            assert raised.value.message == expected["raises"]["message"]
-            assert ran == []
-        elif "calls_real_function" in expected:
-            assert observed(*args, **kwargs) == "real"
-            assert ran == [(args, kwargs)]
-        else:
-            assert expected == {"fails": True}
-            with pytest.raises(MockedError) as raised:
-                _ = observed(*args, **kwargs)
-            assert raised.value.type == MOCK_FAILURE
-            assert ran == []
-        # The server got the case's arguments.
-        request = reference.calls[-1]["request"]
-        assert (request["args"], request["kwargs"]) == (args, kwargs)
-    httpd.shutdown()
+        calls = [
+            call
+            for call in json.loads((cases / case_file).read_text())["calls"]
+            if call["path"].startswith("/fn/")
+            # What this SDK sends: an args array and a kwargs object, always,
+            # and only for listed keys
+            and call["body"]["lang"] == "python"
+            and isinstance(call["body"].get("args"), list)
+            and isinstance(call["body"].get("kwargs"), dict)
+            and unquote(call["path"].removeprefix("/fn/")) in mapping
+        ]
+        if not calls:
+            pytest.skip("no function call this SDK would send")
+        for call in calls:
+            key = unquote(call["path"].removeprefix("/fn/"))
+            args, kwargs = call["body"]["args"], call["body"]["kwargs"]
+            ran: list[tuple[list[Any], dict[str, Any]]] = []
+            observed = observe(name=key)(recording(ran))
+            expected = call["sdk"]
+            if "returns" in expected:
+                assert observed(*args, **kwargs) == expected["returns"]
+                assert ran == []
+            elif "raises" in expected:
+                with pytest.raises(MockedError) as raised:
+                    _ = observed(*args, **kwargs)
+                assert raised.value.type == expected["raises"]["type"]
+                assert raised.value.message == expected["raises"]["message"]
+                assert ran == []
+            elif "calls_real_function" in expected:
+                assert observed(*args, **kwargs) == "real"
+                assert ran == [(args, kwargs)]
+            else:
+                assert expected == {"fails": True}
+                with pytest.raises(MockedError) as raised:
+                    _ = observed(*args, **kwargs)
+                assert raised.value.type == MOCK_FAILURE
+                assert ran == []
+            # The server got the case's arguments.
+            request = reference.calls[-1]["request"]
+            assert (request["args"], request["kwargs"]) == (args, kwargs)
+    finally:
+        stop_http_server(httpd)

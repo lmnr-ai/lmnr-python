@@ -131,12 +131,11 @@ class TestLaminarSpanExporterOtel:
 class TestLaminarOtelInitialization:
     """Test Laminar initialization with OTEL configuration."""
 
-    def setup_method(self):
-        """Reset Laminar state before each test."""
-        if hasattr(Laminar, "_Laminar__initialized"):
-            Laminar._Laminar__initialized = False  # pyright: ignore[reportAttributeAccessIssue]
-        if hasattr(Laminar, "_Laminar__project_api_key"):
-            Laminar._Laminar__project_api_key = None  # pyright: ignore[reportAttributeAccessIssue]
+    @pytest.fixture(autouse=True)
+    def reset_laminar(self, laminar_state: None):
+        """Each test initializes Laminar itself; `laminar_state` restores it."""
+        Laminar._Laminar__initialized = False  # pyright: ignore[reportAttributeAccessIssue]
+        Laminar._Laminar__project_api_key = None  # pyright: ignore[reportAttributeAccessIssue]
 
     def test_traditional_initialization_still_works(self):
         """Test that traditional initialization path is not broken."""
@@ -213,12 +212,11 @@ class TestLaminarOtelInitialization:
 class TestOtelConfigIntegration:
     """Integration tests for OTEL configuration."""
 
-    def setup_method(self):
-        """Reset Laminar state before each test."""
-        if hasattr(Laminar, "_Laminar__initialized"):
-            Laminar._Laminar__initialized = False  # pyright: ignore[reportAttributeAccessIssue]
-        if hasattr(Laminar, "_Laminar__project_api_key"):
-            Laminar._Laminar__project_api_key = None  # pyright: ignore[reportAttributeAccessIssue]
+    @pytest.fixture(autouse=True)
+    def reset_laminar(self, laminar_state: None):
+        """Each test initializes Laminar itself; `laminar_state` restores it."""
+        Laminar._Laminar__initialized = False  # pyright: ignore[reportAttributeAccessIssue]
+        Laminar._Laminar__project_api_key = None  # pyright: ignore[reportAttributeAccessIssue]
 
     def test_end_to_end_otel_initialization(self):
         """Test end-to-end OTEL initialization flow."""

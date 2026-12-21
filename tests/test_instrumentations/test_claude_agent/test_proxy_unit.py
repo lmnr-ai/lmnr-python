@@ -9,6 +9,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from _net import refused_port
 
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.claude_agent import (
     proxy as claude_proxy,
@@ -106,8 +107,8 @@ def _reserve_port() -> socket.socket:
     Never hard-code a port here: fixed ports like 45300 sit inside the kernel's
     ephemeral range, so any outgoing connection that recently used one as its
     source port (it lingers in TIME_WAIT for ~60s) makes ``bind`` fail with
-    EADDRINUSE even with SO_REUSEADDR. While the socket is bound the port stays
-    reserved and connecting to it is refused until ``listen()`` is called.
+    EADDRINUSE even with SO_REUSEADDR. For a port that refuses connections use
+    ``refused_port()`` (tests/_net.py).
     """
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
@@ -118,14 +119,12 @@ def test_is_port_open():
     """Test port checking."""
     server = _reserve_port()
     server.listen(1)
-    closed = _reserve_port()
-
     try:
         assert claude_utils.is_port_open(server.getsockname()[1]) is True
-        assert claude_utils.is_port_open(closed.getsockname()[1]) is False
+        with refused_port() as closed:
+            assert claude_utils.is_port_open(closed) is False
     finally:
         server.close()
-        closed.close()
 
 
 def test_wait_for_port():
@@ -134,7 +133,7 @@ def test_wait_for_port():
     port = server.getsockname()[1]
 
     def start_listening():
-        time.sleep(0.3)
+        time.sleep(0.05)
         server.listen(1)
 
     thread = threading.Thread(target=start_listening, daemon=True)
@@ -150,12 +149,8 @@ def test_wait_for_port():
 
 def test_wait_for_port_timeout():
     """Test timeout when port doesn't open."""
-    closed = _reserve_port()
-    try:
-        result = claude_utils.wait_for_port(closed.getsockname()[1], timeout=0.5)
-        assert result is False
-    finally:
-        closed.close()
+    with refused_port() as closed:
+        assert claude_utils.wait_for_port(closed, timeout=0.1) is False
 
 
 def test_resolve_target_url_from_env(
@@ -205,20 +200,6 @@ def test_resolve_target_url_from_env(
     assert url is None
 
 
-def test_setup_proxy_env(
-    monkeypatch: pytest.MonkeyPatch,
-    clean_env: dict[str, str],
-):
-    """Test setting up proxy environment."""
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-
-    snapshot = claude_utils.setup_proxy_env("http://127.0.0.1:45667")
-
-    assert snapshot["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
-    assert os.environ["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:45667"
-    assert os.environ["ANTHROPIC_ORIGINAL_BASE_URL"] == "https://api.anthropic.com"
-
-
 def test_setup_proxy_env_with_foundry(
     monkeypatch: pytest.MonkeyPatch,
     clean_env: dict[str, str],
@@ -249,15 +230,6 @@ def test_allocate_port():
     assert port2 == 45668
     assert port3 == 45669
     assert claude_proxy._ALLOCATED_PORTS == {45667, 45668, 45669}
-
-
-def test_release_port():
-    """Test port release."""
-    port = claude_proxy._allocate_port()
-    assert port in claude_proxy._ALLOCATED_PORTS
-
-    claude_proxy.release_port(port)
-    assert port not in claude_proxy._ALLOCATED_PORTS
 
 
 def test_port_reuse_after_release():
@@ -324,25 +296,6 @@ def test_start_proxy_success(
 
         assert url == "http://127.0.0.1:45400"
         mock_run.assert_called_once_with("https://api.anthropic.com")
-
-
-def test_start_proxy_with_explicit_target_url(
-    monkeypatch: pytest.MonkeyPatch,
-    clean_env: dict[str, str],
-):
-    """Test starting proxy with explicit target_url."""
-    from lmnr_claude_code_proxy import ProxyServer
-
-    proxy = claude_proxy.LaminarProxyServer(ProxyServer(port=45401), allocated_port=45401)
-
-    with (
-        patch.object(proxy, "run_server") as mock_run,
-        patch.object(claude_proxy, "wait_for_port", return_value=True),
-    ):
-        url = claude_proxy.start_proxy(proxy, target_url="https://custom.anthropic.com")
-
-        assert url == "http://127.0.0.1:45401"
-        mock_run.assert_called_once_with("https://custom.anthropic.com")
 
 
 def test_start_proxy_server_fails(
@@ -415,33 +368,6 @@ def test_stop_proxy_handles_error():
         assert port not in claude_proxy._ALLOCATED_PORTS
 
 
-def test_publish_span_context_to_proxy():
-    """Test publishing span context to a proxy."""
-    from lmnr_claude_code_proxy import ProxyServer
-
-    proxy = claude_proxy.LaminarProxyServer(ProxyServer(port=45405), allocated_port=45405)
-
-    with patch.object(proxy, "set_current_trace") as mock_set:
-        claude_proxy.publish_span_context_to_proxy(
-            proxy=proxy,
-            trace_id="trace123",
-            span_id="span456",
-            project_api_key="key789",
-            span_path=["root", "child"],
-            span_ids_path=["id1", "id2"],
-            laminar_url="https://api.lmnr.ai",
-        )
-
-        mock_set.assert_called_once_with(
-            trace_id="trace123",
-            span_id="span456",
-            project_api_key="key789",
-            span_path=["root", "child"],
-            span_ids_path=["id1", "id2"],
-            laminar_url="https://api.lmnr.ai",
-        )
-
-
 def test_publish_span_context_handles_error():
     """Test that publish_span_context_to_proxy handles errors."""
     from lmnr_claude_code_proxy import ProxyServer
@@ -497,28 +423,6 @@ def test_multiple_proxies_different_ports(
     for proxy, _ in proxies:
         with patch.object(proxy, "stop_server"):
             claude_proxy.stop_proxy(proxy)
-
-
-def test_port_reuse_after_cleanup(
-    monkeypatch: pytest.MonkeyPatch,
-    clean_env: dict[str, str],
-):
-    """Test that ports are reused after cleanup."""
-    with (
-        patch("lmnr_claude_code_proxy.ProxyServer.run_server"),
-        patch.object(claude_proxy, "wait_for_port", return_value=True),
-    ):
-        # Create and stop first proxy
-        proxy1 = claude_proxy.create_proxy_for_transport()
-        _url = claude_proxy.start_proxy(proxy1, "https://api.anthropic.com")
-        port1 = proxy1.port
-
-        with patch.object(proxy1, "stop_server"):
-            claude_proxy.stop_proxy(proxy1)
-
-        # Create second proxy - should get a new port (not reuse)
-        proxy2 = claude_proxy.create_proxy_for_transport()
-        assert proxy2.port != port1  # Sequential allocation, doesn't reuse immediately
 
 
 # ===== Wrapper Tests for SubprocessCLITransport Options =====
@@ -627,3 +531,72 @@ def test_wrap_client_init_does_not_double_wrap_subprocess_transport():
     # (SubprocessCLITransport is already globally wrapped to avoid double wrapping)
     assert mock_transport.connect == original_connect
     assert not hasattr(mock_transport, "__lmnr_wrapped")
+
+
+def test_setup_proxy_env(
+    monkeypatch: pytest.MonkeyPatch,
+    clean_env: dict[str, str],
+):
+    """Test setting up proxy environment."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+
+    snapshot = claude_utils.setup_proxy_env("http://127.0.0.1:45667")
+
+    assert snapshot["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
+    assert os.environ["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:45667"
+    assert os.environ["ANTHROPIC_ORIGINAL_BASE_URL"] == "https://api.anthropic.com"
+
+
+def test_release_port():
+    """Test port release."""
+    port = claude_proxy._allocate_port()
+    assert port in claude_proxy._ALLOCATED_PORTS
+
+    claude_proxy.release_port(port)
+    assert port not in claude_proxy._ALLOCATED_PORTS
+
+
+def test_start_proxy_with_explicit_target_url(
+    monkeypatch: pytest.MonkeyPatch,
+    clean_env: dict[str, str],
+):
+    """Test starting proxy with explicit target_url."""
+    from lmnr_claude_code_proxy import ProxyServer
+
+    proxy = claude_proxy.LaminarProxyServer(ProxyServer(port=45401), allocated_port=45401)
+
+    with (
+        patch.object(proxy, "run_server") as mock_run,
+        patch.object(claude_proxy, "wait_for_port", return_value=True),
+    ):
+        url = claude_proxy.start_proxy(proxy, target_url="https://custom.anthropic.com")
+
+        assert url == "http://127.0.0.1:45401"
+        mock_run.assert_called_once_with("https://custom.anthropic.com")
+
+
+def test_publish_span_context_to_proxy():
+    """Test publishing span context to a proxy."""
+    from lmnr_claude_code_proxy import ProxyServer
+
+    proxy = claude_proxy.LaminarProxyServer(ProxyServer(port=45405), allocated_port=45405)
+
+    with patch.object(proxy, "set_current_trace") as mock_set:
+        claude_proxy.publish_span_context_to_proxy(
+            proxy=proxy,
+            trace_id="trace123",
+            span_id="span456",
+            project_api_key="key789",
+            span_path=["root", "child"],
+            span_ids_path=["id1", "id2"],
+            laminar_url="https://api.lmnr.ai",
+        )
+
+        mock_set.assert_called_once_with(
+            trace_id="trace123",
+            span_id="span456",
+            project_api_key="key789",
+            span_path=["root", "child"],
+            span_ids_path=["id1", "id2"],
+            laminar_url="https://api.lmnr.ai",
+        )

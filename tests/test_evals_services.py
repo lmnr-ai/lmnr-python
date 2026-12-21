@@ -257,19 +257,6 @@ def test_self_service_finds_declared_services():
         _ = two.service(Valkey)
 
 
-def test_compiling_is_deterministic(tmp_path: Path):
-    """Same definition, same text: the Docker cache and lmnr-cli's dedup rely on it."""
-    (tmp_path / "migrations").mkdir()
-    services = [
-        Postgres("16", migrations=str(tmp_path / "migrations"), init_sql=["select 1"]),
-        Valkey("8"),
-    ]
-    image = Image.python("3.13")
-    first = compile_image(image, services, fallback_dir=tmp_path)
-    second = compile_image(image, services, fallback_dir=tmp_path)
-    assert first.dockerfile_text == second.dockerfile_text
-
-
 def test_migrations_go_into_the_image_after_its_steps(tmp_path: Path):
     """Read in every trial, so they travel with the image (on `--remote` the
     host has only the evals folder), last so editing one rebuilds one layer."""

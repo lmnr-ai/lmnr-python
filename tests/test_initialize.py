@@ -1,9 +1,12 @@
 import os
+import subprocess
+import sys
 from typing import TypedDict
 from unittest.mock import patch
 
 import pytest
 
+import lmnr
 from lmnr.sdk.evaluations.evaluation import Evaluation
 from lmnr.sdk.laminar import Laminar
 
@@ -457,3 +460,20 @@ def test_evaluation_initialize_url_parsing():
             assert call_args["project_api_key"] == "test-key", (
                 f"Test '{test_case['name']}': project_api_key mismatch"
             )
+
+
+def test_import_lmnr_does_not_import_litellm():
+    """`LaminarLiteLLMCallback` is exported lazily: `import lmnr` must not pull in litellm."""
+    code = "import sys, lmnr\nassert 'litellm' not in sys.modules, 'import lmnr imported litellm'\n"
+    result = subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    # The export itself is checked here, not in the subprocess: importing it
+    # imports litellm (~1.5 s), which the suite has already paid for; kept local
+    # so collecting this module alone doesn't.
+    from lmnr import LaminarLiteLLMCallback
+    from lmnr.opentelemetry_lib import litellm as laminar_litellm
+
+    assert LaminarLiteLLMCallback is laminar_litellm.LaminarLiteLLMCallback
+    assert "LaminarLiteLLMCallback" in lmnr.__all__

@@ -8,7 +8,7 @@ the full SDK runs, including response parsing, without network or cassettes.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any
 
 import cohere
@@ -759,23 +759,15 @@ def test_no_content_when_tracing_content_disabled(
     _assert_usage(attrs)
 
 
-@pytest.fixture
-def _uninstrumented() -> Iterator[CohereInstrumentor]:
+def test_uninstrument_removes_wrappers_and_instrument_restores_them():
     instrumentor = CohereInstrumentor()
     assert instrumentor.is_instrumented_by_opentelemetry
     try:
         instrumentor.uninstrument()
-        yield instrumentor
+        assert not is_wrapt_proxy(BaseCohere.__dict__["chat"])
+        assert not is_wrapt_proxy(V2Client.__dict__["chat_stream"])
+        assert not is_wrapt_proxy(cohere.Client.__dict__["embed"])
     finally:
         instrumentor.instrument()
-
-
-def test_uninstrument_removes_wrappers(_uninstrumented: CohereInstrumentor):
-    assert not is_wrapt_proxy(BaseCohere.__dict__["chat"])
-    assert not is_wrapt_proxy(V2Client.__dict__["chat_stream"])
-    assert not is_wrapt_proxy(cohere.Client.__dict__["embed"])
-
-
-def test_wrappers_restored_after_reinstrument():
     assert is_wrapt_proxy(BaseCohere.__dict__["chat"])
     assert is_wrapt_proxy(V2Client.__dict__["chat"])

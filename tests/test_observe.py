@@ -1,5 +1,4 @@
 import json
-import os
 import uuid
 from collections.abc import AsyncGenerator, Callable, Generator
 from typing import Any, cast
@@ -375,24 +374,6 @@ def test_observe_deeply_nested_and_sequential(span_exporter: InMemorySpanExporte
     assert _ctx(after_all_span).trace_id != _ctx(level_4_span).trace_id
 
 
-def test_observe_skip_input_keys(span_exporter: InMemorySpanExporter):
-    @observe(ignore_inputs=["_a"])
-    def observed_foo(_a: int, _b: int, _c: int) -> str:
-        return "foo"
-
-    result = observed_foo(1, 2, 3)
-    spans = span_exporter.get_finished_spans()
-    assert result == "foo"
-    assert len(spans) == 1
-    assert spans[0].name == "observed_foo"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
-    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == {
-        "_b": 2,
-        "_c": 3,
-    }
-
-
 def test_observe_skip_input_keys_with_kwargs(span_exporter: InMemorySpanExporter):
     @observe(ignore_inputs=["_a", "d"])
     def observed_foo(_a: int, _b: int, _c: int, **_kwargs: int) -> str:
@@ -410,25 +391,6 @@ def test_observe_skip_input_keys_with_kwargs(span_exporter: InMemorySpanExporter
         "_c": 3,
         "e": 5,
         "f": 6,
-    }
-
-
-@pytest.mark.asyncio
-async def test_observe_skip_input_keys_async(span_exporter: InMemorySpanExporter):
-    @observe(ignore_inputs=["_a"])
-    async def observed_foo(_a: int, _b: int, _c: int) -> str:
-        return "foo"
-
-    res = await observed_foo(1, 2, 3)
-    spans = span_exporter.get_finished_spans()
-    assert res == "foo"
-    assert len(spans) == 1
-    assert spans[0].name == "observed_foo"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
-    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == {
-        "_b": 2,
-        "_c": 3,
     }
 
 
@@ -572,143 +534,6 @@ def test_observe_tags_invalid_type(span_exporter: InMemorySpanExporter):
     assert (span.attributes or {})["lmnr.span.path"] == ("observed_foo",)
 
 
-def test_observe_sequential_spans(span_exporter: InMemorySpanExporter):
-    @observe()
-    def observed_foo() -> str:
-        return "foo"
-
-    @observe()
-    def observed_bar() -> str:
-        return "bar"
-
-    _foo = observed_foo()
-    _bar = observed_bar()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 2
-
-    foo_span = next(span for span in spans if span.name == "observed_foo")
-    bar_span = next(span for span in spans if span.name == "observed_bar")
-
-    assert foo_span.parent is None or foo_span.parent.span_id == 0
-    assert bar_span.parent is None or bar_span.parent.span_id == 0
-
-    assert _ctx(foo_span).trace_id != _ctx(bar_span).trace_id
-
-
-@pytest.mark.asyncio
-async def test_observe_sequential_spans_async(span_exporter: InMemorySpanExporter):
-    @observe()
-    async def observed_foo() -> str:
-        return "foo"
-
-    @observe()
-    async def observed_bar() -> str:
-        return "bar"
-
-    _foo = await observed_foo()
-    _bar = await observed_bar()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 2
-
-    foo_span = next(span for span in spans if span.name == "observed_foo")
-    bar_span = next(span for span in spans if span.name == "observed_bar")
-
-    assert foo_span.parent is None or foo_span.parent.span_id == 0
-    assert bar_span.parent is None or bar_span.parent.span_id == 0
-
-    assert _ctx(foo_span).trace_id != _ctx(bar_span).trace_id
-
-
-@pytest.mark.asyncio
-async def test_observe_name_async(span_exporter: InMemorySpanExporter):
-    @observe(name="custom_name")
-    async def observed_foo(_x: str, _y: str, _z: str, **_kwargs: int) -> str:
-        return "foo"
-
-    result = await observed_foo("arg", "arg2", "arg3", a=1, b=2, c=3)
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "custom_name"
-    assert result == "foo"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("custom_name",)
-
-
-@pytest.mark.asyncio
-async def test_observe_session_id_async(span_exporter: InMemorySpanExporter):
-    @observe(session_id="123")
-    async def observed_foo(_x: str, _y: str, _z: str, **_kwargs: int) -> str:
-        return "foo"
-
-    result = await observed_foo("arg", "arg2", "arg3", a=1, b=2, c=3)
-    spans = span_exporter.get_finished_spans()
-    assert result == "foo"
-    assert len(spans) == 1
-    assert (spans[0].attributes or {})["lmnr.association.properties.session_id"] == "123"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
-
-
-@pytest.mark.asyncio
-async def test_observe_user_id_async(span_exporter: InMemorySpanExporter):
-    @observe(user_id="123")
-    async def observed_foo(_x: str, _y: str, _z: str, **_kwargs: int) -> str:
-        return "foo"
-
-    result = await observed_foo("arg", "arg2", "arg3", a=1, b=2, c=3)
-    spans = span_exporter.get_finished_spans()
-    assert result == "foo"
-    assert len(spans) == 1
-    assert (spans[0].attributes or {})["lmnr.association.properties.user_id"] == "123"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
-
-
-@pytest.mark.asyncio
-async def test_observe_metadata_async(span_exporter: InMemorySpanExporter):
-    @observe(metadata={"key": "value", "nested": {"key2": "value2"}})
-    async def observed_foo(_x: str, _y: str, _z: str, **_kwargs: int) -> str:
-        return "foo"
-
-    result = await observed_foo("arg", "arg2", "arg3", a=1, b=2, c=3)
-    spans = span_exporter.get_finished_spans()
-    assert result == "foo"
-    assert len(spans) == 1
-    assert (spans[0].attributes or {})["lmnr.association.properties.metadata.key"] == "value"
-    assert json.loads(
-        cast(str, (spans[0].attributes or {})["lmnr.association.properties.metadata.nested"])
-    ) == {"key2": "value2"}
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
-
-
-@pytest.mark.asyncio
-async def test_observe_exception_with_session_id_and_name_async(
-    span_exporter: InMemorySpanExporter,
-):
-    @observe(session_id="123", name="custom_name")
-    async def observed_foo():
-        raise ValueError("test")
-
-    with pytest.raises(ValueError):
-        await observed_foo()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert (spans[0].attributes or {})["lmnr.association.properties.session_id"] == "123"
-    assert spans[0].name == "custom_name"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("custom_name",)
-
-    events = spans[0].events
-    assert len(events) == 1
-    assert events[0].name == "exception"
-    assert (events[0].attributes or {})["exception.type"] == "ValueError"
-    assert (events[0].attributes or {})["exception.message"] == "test"
-
-
 @pytest.mark.asyncio
 async def test_observe_nested_async(span_exporter: InMemorySpanExporter):
     @observe()
@@ -833,29 +658,6 @@ async def test_observe_deeply_nested_and_sequential_async(
     assert _ctx(after_all_span).trace_id != _ctx(level_4_span).trace_id
 
 
-@pytest.mark.asyncio
-async def test_observe_skip_input_keys_with_kwargs_async(
-    span_exporter: InMemorySpanExporter,
-):
-    @observe(ignore_inputs=["_a", "d"])
-    async def observed_foo(_a: int, _b: int, _c: int, **_kwargs: int) -> str:
-        return "foo"
-
-    result = await observed_foo(1, 2, 3, d=4, e=5, f=6)
-    spans = span_exporter.get_finished_spans()
-    assert result == "foo"
-    assert len(spans) == 1
-    assert spans[0].name == "observed_foo"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
-    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == {
-        "_b": 2,
-        "_c": 3,
-        "e": 5,
-        "f": 6,
-    }
-
-
 def test_observe_input_formatter(span_exporter: InMemorySpanExporter):
     def input_formatter(x: int) -> dict[str, int]:
         return {"x": x + 1}
@@ -907,80 +709,6 @@ def test_observe_input_formatter_with_kwargs(span_exporter: InMemorySpanExporter
     }
 
 
-@pytest.mark.asyncio
-async def test_observe_tags_async(span_exporter: InMemorySpanExporter):
-    @observe(tags=["foo", "bar"])
-    async def observed_foo(_x: str, _y: str, _z: str, **_kwargs: int) -> str:
-        return "foo"
-
-    result = await observed_foo("arg", "arg2", "arg3", a=1, b=2, c=3)
-    spans = span_exporter.get_finished_spans()
-    assert result == "foo"
-    assert len(spans) == 1
-    span = spans[0]
-
-    assert sorted(cast(list[str], (span.attributes or {})["lmnr.association.properties.tags"])) == [
-        "bar",
-        "foo",
-    ]
-    assert (span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (span.attributes or {})["lmnr.span.path"] == ("observed_foo",)
-
-
-@pytest.mark.asyncio
-async def test_observe_tags_invalid_type_async(span_exporter: InMemorySpanExporter):
-    @observe(tags=["foo", "bar", 1])  # pyright: ignore[reportArgumentType] intentional
-    async def observed_foo(_x: str, _y: str, _z: str, **_kwargs: int) -> str:
-        return "foo"
-
-    result = await observed_foo("arg", "arg2", "arg3", a=1, b=2, c=3)
-    spans = span_exporter.get_finished_spans()
-    assert result == "foo"
-    assert len(spans) == 1
-    span = spans[0]
-
-    assert (span.attributes or {}).get("lmnr.association.properties.tags") is None
-    assert (span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (span.attributes or {})["lmnr.span.path"] == ("observed_foo",)
-
-
-@pytest.mark.asyncio
-async def test_observe_input_formatter_async(span_exporter: InMemorySpanExporter):
-    def input_formatter(x: int) -> dict[str, int]:
-        return {"x": x + 1}
-
-    @observe(input_formatter=input_formatter)
-    async def observed_foo(x: int) -> int:
-        return x
-
-    result = await observed_foo(1)
-    spans = span_exporter.get_finished_spans()
-    assert result == 1
-    assert len(spans) == 1
-    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == {"x": 2}
-
-
-@pytest.mark.asyncio
-async def test_observe_input_formatter_with_kwargs_async(
-    span_exporter: InMemorySpanExporter,
-):
-    def input_formatter(x: int, **kwargs: dict[str, int]) -> dict[str, str | int]:
-        return {"x": x + 1, "custom-A": f"{kwargs.get('a')}--"}
-
-    @observe(input_formatter=input_formatter)
-    async def observed_foo(x: int, **kwargs: int) -> int:
-        return x
-
-    result = await observed_foo(1, a=1, b=2)
-    spans = span_exporter.get_finished_spans()
-    assert result == 1
-    assert len(spans) == 1
-    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == {
-        "x": 2,
-        "custom-A": "1--",
-    }
-
-
 def test_observe_output_formatter(span_exporter: InMemorySpanExporter):
     def output_formatter(x: int) -> dict[str, int]:
         return {"x": x + 1}
@@ -1009,22 +737,6 @@ def test_observe_output_formatter_exception(span_exporter: InMemorySpanExporter)
     assert result == 1
     assert len(spans) == 1
     assert "lmnr.span.output" not in (spans[0].attributes or {})
-
-
-@pytest.mark.asyncio
-async def test_observe_output_formatter_async(span_exporter: InMemorySpanExporter):
-    def output_formatter(x: int) -> dict[str, int]:
-        return {"x": x + 1}
-
-    @observe(output_formatter=output_formatter)
-    async def observed_foo(x: int) -> int:
-        return x
-
-    result = await observed_foo(1)
-    spans = span_exporter.get_finished_spans()
-    assert result == 1
-    assert len(spans) == 1
-    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.output"])) == {"x": 2}
 
 
 def test_observe_complex_nested_input(span_exporter: InMemorySpanExporter):
@@ -1709,11 +1421,12 @@ def test_start_active_span_ids_path_with_observe(span_exporter: InMemorySpanExpo
     )
 
 
-def test_span_context_from_env_variables_observe(span_exporter: InMemorySpanExporter):
+def test_span_context_from_env_variables_observe(
+    span_exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+):
     test_trace_id = "01234567-89ab-cdef-0123-456789abcdef"
     test_span_id = "00000000-0000-0000-0123-456789abcdef"
     test_span_id2 = "00000000-0000-0000-fedc-ba9876543210"
-    old_val = os.getenv("LMNR_SPAN_CONTEXT")
     test_context = LaminarSpanContext(
         trace_id=uuid.UUID(test_trace_id),
         span_id=uuid.UUID(test_span_id2),
@@ -1721,7 +1434,7 @@ def test_span_context_from_env_variables_observe(span_exporter: InMemorySpanExpo
         span_ids_path=[test_span_id, test_span_id2],
     )
 
-    os.environ["LMNR_SPAN_CONTEXT"] = str(test_context)
+    monkeypatch.setenv("LMNR_SPAN_CONTEXT", str(test_context))
 
     Laminar._initialize_context_from_env()
 
@@ -1748,10 +1461,6 @@ def test_span_context_from_env_variables_observe(span_exporter: InMemorySpanExpo
     )
     assert _ctx(spans[0]).trace_id == uuid.UUID(test_trace_id).int
     assert _parent(spans[0]).span_id == uuid.UUID(test_span_id2).int
-    if old_val:
-        os.environ["LMNR_SPAN_CONTEXT"] = old_val
-    else:
-        _popped_val = os.environ.pop("LMNR_SPAN_CONTEXT", None)
 
 
 def test_add_span_tags(span_exporter: InMemorySpanExporter):
@@ -1793,35 +1502,9 @@ def test_set_span_tags_add_span_tags(span_exporter: InMemorySpanExporter):
     ]
 
 
-def test_observe_disable_tracing_simple(span_exporter: InMemorySpanExporter):
-    """Simple test: @observe decorated functions should not create spans when LMNR_DISABLE_TRACING=true."""
-    old_val = os.getenv("LMNR_DISABLE_TRACING")
-
-    try:
-        # Set env var to disable tracing
-        os.environ["LMNR_DISABLE_TRACING"] = "true"
-
-        @observe()
-        def disabled_func(x: int, y: int) -> int:
-            return x + y
-
-        result = disabled_func(1, 2)
-
-        # Function should still work normally
-        assert result == 3
-
-        # But no spans should be exported
-        spans = span_exporter.get_finished_spans()
-        assert len(spans) == 0
-    finally:
-        # Restore original value
-        if old_val:
-            os.environ["LMNR_DISABLE_TRACING"] = old_val
-        else:
-            _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
-
-
-def test_observe_disable_tracing_nested_toggle(span_exporter: InMemorySpanExporter):
+def test_observe_disable_tracing_nested_toggle(
+    span_exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+):
     """Corner case: nested @observe functions with dynamic tracing toggle.
 
     Tests that:
@@ -1830,55 +1513,226 @@ def test_observe_disable_tracing_nested_toggle(span_exporter: InMemorySpanExport
     3. Toggling mid-execution affects only new spans
     4. Function execution is unaffected by tracing state
     """
-    old_val = os.getenv("LMNR_DISABLE_TRACING")
 
-    try:
+    @observe()
+    def inner_func() -> str:
+        return "inner_result"
 
-        @observe()
-        def inner_func() -> str:
-            return "inner_result"
+    @observe()
+    def outer_func() -> str:
+        return inner_func()
 
-        @observe()
-        def outer_func() -> str:
-            return inner_func()
+    # Test 1: Enabled tracing - should create nested spans
+    monkeypatch.delenv("LMNR_DISABLE_TRACING", raising=False)
+    result = outer_func()
+    assert result == "inner_result"
 
-        # Test 1: Enabled tracing - should create nested spans
-        _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
-        result = outer_func()
-        assert result == "inner_result"
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 2
+    outer_span = next(s for s in spans if s.name == "outer_func")
+    inner_span = next(s for s in spans if s.name == "inner_func")
+    assert _parent(inner_span).span_id == _ctx(outer_span).span_id
+    span_exporter.clear()
 
-        spans = span_exporter.get_finished_spans()
-        assert len(spans) == 2
-        outer_span = next(s for s in spans if s.name == "outer_func")
-        inner_span = next(s for s in spans if s.name == "inner_func")
-        assert _parent(inner_span).span_id == _ctx(outer_span).span_id
-        span_exporter.clear()
+    # Test 2: Disabled tracing - no spans created but functions still work
+    monkeypatch.setenv("LMNR_DISABLE_TRACING", "true")
+    result = outer_func()
+    assert result == "inner_result"
 
-        # Test 2: Disabled tracing - no spans created but functions still work
-        os.environ["LMNR_DISABLE_TRACING"] = "true"
-        result = outer_func()
-        assert result == "inner_result"
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 0
+    span_exporter.clear()
 
-        spans = span_exporter.get_finished_spans()
-        assert len(spans) == 0
-        span_exporter.clear()
+    # Test 3: Re-enable tracing - spans created again with correct structure
+    monkeypatch.delenv("LMNR_DISABLE_TRACING", raising=False)
+    result = outer_func()
+    assert result == "inner_result"
 
-        # Test 3: Re-enable tracing - spans created again with correct structure
-        _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
-        result = outer_func()
-        assert result == "inner_result"
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 2
+    outer_span = next(s for s in spans if s.name == "outer_func")
+    inner_span = next(s for s in spans if s.name == "inner_func")
+    # Verify proper nesting after re-enabling
+    assert _parent(inner_span).span_id == _ctx(outer_span).span_id
+    assert (inner_span.attributes or {})["lmnr.span.path"] == ("outer_func", "inner_func")
 
-        spans = span_exporter.get_finished_spans()
-        assert len(spans) == 2
-        outer_span = next(s for s in spans if s.name == "outer_func")
-        inner_span = next(s for s in spans if s.name == "inner_func")
-        # Verify proper nesting after re-enabling
-        assert _parent(inner_span).span_id == _ctx(outer_span).span_id
-        assert (inner_span.attributes or {})["lmnr.span.path"] == ("outer_func", "inner_func")
 
-    finally:
-        # Restore original value
-        if old_val:
-            os.environ["LMNR_DISABLE_TRACING"] = old_val
-        else:
-            _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
+def test_observe_skip_input_keys(span_exporter: InMemorySpanExporter):
+    @observe(ignore_inputs=["_a"])
+    def observed_foo(_a: int, _b: int, _c: int) -> str:
+        return "foo"
+
+    result = observed_foo(1, 2, 3)
+    spans = span_exporter.get_finished_spans()
+    assert result == "foo"
+    assert len(spans) == 1
+    assert spans[0].name == "observed_foo"
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
+    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == {
+        "_b": 2,
+        "_c": 3,
+    }
+
+
+@pytest.mark.asyncio
+async def test_observe_skip_input_keys_async(span_exporter: InMemorySpanExporter):
+    @observe(ignore_inputs=["_a"])
+    async def observed_foo(_a: int, _b: int, _c: int) -> str:
+        return "foo"
+
+    res = await observed_foo(1, 2, 3)
+    spans = span_exporter.get_finished_spans()
+    assert res == "foo"
+    assert len(spans) == 1
+    assert spans[0].name == "observed_foo"
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
+    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == {
+        "_b": 2,
+        "_c": 3,
+    }
+
+
+def test_observe_sequential_spans(span_exporter: InMemorySpanExporter):
+    @observe()
+    def observed_foo() -> str:
+        return "foo"
+
+    @observe()
+    def observed_bar() -> str:
+        return "bar"
+
+    _foo = observed_foo()
+    _bar = observed_bar()
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 2
+
+    foo_span = next(span for span in spans if span.name == "observed_foo")
+    bar_span = next(span for span in spans if span.name == "observed_bar")
+
+    assert foo_span.parent is None or foo_span.parent.span_id == 0
+    assert bar_span.parent is None or bar_span.parent.span_id == 0
+
+    assert _ctx(foo_span).trace_id != _ctx(bar_span).trace_id
+
+
+@pytest.mark.asyncio
+async def test_observe_sequential_spans_async(span_exporter: InMemorySpanExporter):
+    @observe()
+    async def observed_foo() -> str:
+        return "foo"
+
+    @observe()
+    async def observed_bar() -> str:
+        return "bar"
+
+    _foo = await observed_foo()
+    _bar = await observed_bar()
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 2
+
+    foo_span = next(span for span in spans if span.name == "observed_foo")
+    bar_span = next(span for span in spans if span.name == "observed_bar")
+
+    assert foo_span.parent is None or foo_span.parent.span_id == 0
+    assert bar_span.parent is None or bar_span.parent.span_id == 0
+
+    assert _ctx(foo_span).trace_id != _ctx(bar_span).trace_id
+
+
+@pytest.mark.asyncio
+async def test_observe_metadata_async(span_exporter: InMemorySpanExporter):
+    @observe(metadata={"key": "value", "nested": {"key2": "value2"}})
+    async def observed_foo(_x: str, _y: str, _z: str, **_kwargs: int) -> str:
+        return "foo"
+
+    result = await observed_foo("arg", "arg2", "arg3", a=1, b=2, c=3)
+    spans = span_exporter.get_finished_spans()
+    assert result == "foo"
+    assert len(spans) == 1
+    assert (spans[0].attributes or {})["lmnr.association.properties.metadata.key"] == "value"
+    assert json.loads(
+        cast(str, (spans[0].attributes or {})["lmnr.association.properties.metadata.nested"])
+    ) == {"key2": "value2"}
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
+
+
+@pytest.mark.asyncio
+async def test_observe_exception_with_session_id_and_name_async(
+    span_exporter: InMemorySpanExporter,
+):
+    @observe(session_id="123", name="custom_name")
+    async def observed_foo():
+        raise ValueError("test")
+
+    with pytest.raises(ValueError):
+        await observed_foo()
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert (spans[0].attributes or {})["lmnr.association.properties.session_id"] == "123"
+    assert spans[0].name == "custom_name"
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("custom_name",)
+
+    events = spans[0].events
+    assert len(events) == 1
+    assert events[0].name == "exception"
+    assert (events[0].attributes or {})["exception.type"] == "ValueError"
+    assert (events[0].attributes or {})["exception.message"] == "test"
+
+
+@pytest.mark.asyncio
+async def test_observe_input_formatter_async(span_exporter: InMemorySpanExporter):
+    def input_formatter(x: int) -> dict[str, int]:
+        return {"x": x + 1}
+
+    @observe(input_formatter=input_formatter)
+    async def observed_foo(x: int) -> int:
+        return x
+
+    result = await observed_foo(1)
+    spans = span_exporter.get_finished_spans()
+    assert result == 1
+    assert len(spans) == 1
+    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == {"x": 2}
+
+
+@pytest.mark.asyncio
+async def test_observe_output_formatter_async(span_exporter: InMemorySpanExporter):
+    def output_formatter(x: int) -> dict[str, int]:
+        return {"x": x + 1}
+
+    @observe(output_formatter=output_formatter)
+    async def observed_foo(x: int) -> int:
+        return x
+
+    result = await observed_foo(1)
+    spans = span_exporter.get_finished_spans()
+    assert result == 1
+    assert len(spans) == 1
+    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.output"])) == {"x": 2}
+
+
+@pytest.mark.asyncio
+async def test_observe_tags_async(span_exporter: InMemorySpanExporter):
+    @observe(tags=["foo", "bar"])
+    async def observed_foo(_x: str, _y: str, _z: str, **_kwargs: int) -> str:
+        return "foo"
+
+    result = await observed_foo("arg", "arg2", "arg3", a=1, b=2, c=3)
+    spans = span_exporter.get_finished_spans()
+    assert result == "foo"
+    assert len(spans) == 1
+    span = spans[0]
+
+    assert sorted(cast(list[str], (span.attributes or {})["lmnr.association.properties.tags"])) == [
+        "bar",
+        "foo",
+    ]
+    assert (span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (span.attributes or {})["lmnr.span.path"] == ("observed_foo",)

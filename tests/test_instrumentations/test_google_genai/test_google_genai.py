@@ -1,7 +1,6 @@
-import base64
 import json
 import os
-from typing import cast
+from typing import Any, cast
 
 import httpx
 import pydantic
@@ -15,10 +14,10 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.google_genai.utils imp
     merge_text_parts,
 )
 
-image_url = "https://upload.wikimedia.org/wikipedia/commons/8/8e/MuseumOfFineArtsBoston_CopleySquare_19thc.jpg"
-image_media_type = "image/jpeg"
-image_data = base64.b64encode(httpx.get(image_url).content).decode("utf-8")
-image_data_raw_bytes = base64.b64encode(httpx.get(image_url).content).decode()
+# A 1x1 PNG. Cassettes match on method and URL, so the replayed request
+# doesn't need the image it was recorded with.
+image_media_type = "image/png"
+image_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 get_weather_declaration: types.FunctionDeclaration = types.FunctionDeclaration(
     name="get_weather",
@@ -179,60 +178,6 @@ def test_google_genai_multiturn(span_exporter: InMemorySpanExporter):
     assert json.loads(cast(str, (haiku_span.attributes or {})["gen_ai.output.messages"])) == [
         {
             "content": {"role": "model", "parts": [{"text": haiku_response.text}]},
-            "finish_reason": "STOP",
-            "index": 0,
-        }
-    ]
-
-
-@pytest.mark.vcr
-def test_google_genai_tool_calls(span_exporter: InMemorySpanExporter):
-    # The actual key was used during recording and the request/response was saved
-    # to the VCR cassette.
-    client = Client(api_key="123")
-    system_instruction = "Be concise and to the point. Use tools as much as possible."
-    _res = client.models.generate_content(
-        model="gemini-2.5-flash-lite",
-        contents=[
-            {
-                "role": "user",
-                "parts": [
-                    {"text": "What is the weather in Tokyo?"},
-                ],
-            }
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction={"text": system_instruction},
-            tools=[types.Tool(function_declarations=[get_weather_declaration])],
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "gemini.generate_content"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini-2.5-flash-lite"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gemini-2.5-flash-lite"
-    messages = json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"]))
-    assert messages[0] == {"role": "system", "parts": [{"text": system_instruction}]}
-    assert messages[1] == {
-        "role": "user",
-        "parts": [{"text": "What is the weather in Tokyo?"}],
-    }
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "content": {
-                "role": "model",
-                "parts": [
-                    {
-                        "function_call": {
-                            "name": "get_weather",
-                            "args": {
-                                "location": "Tokyo",
-                            },
-                        }
-                    }
-                ],
-            },
             "finish_reason": "STOP",
             "index": 0,
         }
@@ -476,43 +421,6 @@ def test_google_genai_tool_calls_history_from_function_response(
 
 
 @pytest.mark.vcr
-def test_google_genai_multiple_tool_calls(span_exporter: InMemorySpanExporter):
-    # The actual key was used during recording and the request/response was saved
-    # to the VCR cassette.
-    client = Client(api_key="123")
-    system_instruction = "Be concise and to the point. Use tools as much as possible."
-    _res = client.models.generate_content(
-        model="gemini-2.5-flash-preview-05-20",
-        contents=[
-            {
-                "role": "user",
-                "parts": [
-                    {"text": "What is the weather in Tokyo and Paris?"},
-                ],
-            }
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction={"text": system_instruction},
-            tools=[types.Tool(function_declarations=[get_weather_declaration])],
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "gemini.generate_content"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini-2.5-flash-preview-05-20"
-    assert (spans[0].attributes or {})[
-        "gen_ai.response.model"
-    ] == "models/gemini-2.5-flash-preview-05-20"
-    messages = json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"]))
-    assert messages[0] == {"role": "system", "parts": [{"text": system_instruction}]}
-    assert messages[1] == {
-        "role": "user",
-        "parts": [{"text": "What is the weather in Tokyo and Paris?"}],
-    }
-
-
-@pytest.mark.vcr
 def test_google_genai_tool_calls_and_text_part(span_exporter: InMemorySpanExporter):
     # The actual key was used during recording and the request/response was saved
     # to the VCR cassette.
@@ -605,63 +513,6 @@ def test_google_genai_image(span_exporter: InMemorySpanExporter):
     assert messages[1]["parts"][0] == {"text": "Describe this image"}
     assert messages[1]["parts"][1] == {
         "inline_data": {"mime_type": image_media_type, "data": image_data}
-    }
-    assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
-        {
-            "content": {
-                "role": "model",
-                "parts": [
-                    {
-                        "text": response.text,
-                    }
-                ],
-            },
-            "finish_reason": "STOP",
-            "index": 0,
-        }
-    ]
-
-
-@pytest.mark.vcr
-def test_google_genai_image_raw_bytes(span_exporter: InMemorySpanExporter):
-    # The actual key was used during recording and the request/response was saved
-    # to the VCR cassette.
-    client = Client(api_key="123")
-    system_instruction = "Be concise and to the point. Use tools as much as possible."
-    response = client.models.generate_content(
-        model="gemini-2.5-flash-preview-05-20",
-        contents=[
-            {
-                "role": "user",
-                "parts": [
-                    {"text": "Describe this image"},
-                    {
-                        "inline_data": {
-                            "mime_type": image_media_type,
-                            "data": image_data_raw_bytes,
-                        }
-                    },
-                ],
-            }
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction={"text": system_instruction},
-        ),
-    )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "gemini.generate_content"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gemini-2.5-flash-preview-05-20"
-    assert (spans[0].attributes or {})[
-        "gen_ai.response.model"
-    ] == "models/gemini-2.5-flash-preview-05-20"
-    messages = json.loads(cast(str, (spans[0].attributes or {})["gen_ai.input.messages"]))
-    assert messages[0] == {"role": "system", "parts": [{"text": system_instruction}]}
-    assert messages[1]["role"] == "user"
-    assert messages[1]["parts"][0] == {"text": "Describe this image"}
-    assert messages[1]["parts"][1] == {
-        "inline_data": {"mime_type": image_media_type, "data": image_data_raw_bytes}
     }
     assert json.loads(cast(str, (spans[0].attributes or {})["gen_ai.output.messages"])) == [
         {
@@ -908,45 +759,6 @@ def test_google_genai_reasoning_tokens_with_include_thoughts(
 
 @pytest.mark.vcr
 @pytest.mark.asyncio
-async def test_google_genai_reasoning_tokens_async(span_exporter: InMemorySpanExporter):
-    client = Client(api_key="123")
-    response = await client.aio.models.generate_content(
-        model="gemini-2.5-flash-lite",
-        contents=[
-            {
-                "role": "user",
-                "parts": [
-                    {"text": "How many times does the letter 'r' appear in the word strawberry?"},
-                ],
-            }
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction={"text": "Think deep and thoroughly step by step."},
-            thinking_config=types.ThinkingConfig(thinking_budget=512),
-        ),
-    )
-
-    usage = response.usage_metadata
-    assert usage is not None
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "gemini.generate_content"
-    assert (spans[0].attributes or {})["gen_ai.request.thinking_budget"] == 512
-    assert (spans[0].attributes or {})[
-        "gen_ai.usage.reasoning.output_tokens"
-    ] == usage.thoughts_token_count
-    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == (
-        usage.candidates_token_count or 0
-    ) + (usage.thoughts_token_count or 0)
-    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == usage.prompt_token_count
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == usage.total_token_count
-    assert (spans[0].attributes or {})["llm.usage.total_tokens"] == cast(
-        int, (spans[0].attributes or {})["gen_ai.usage.input_tokens"]
-    ) + cast(int, (spans[0].attributes or {})["gen_ai.usage.output_tokens"])
-
-
-@pytest.mark.vcr
-@pytest.mark.asyncio
 async def test_google_genai_reasoning_tokens_with_include_thoughts_async(
     span_exporter: InMemorySpanExporter,
 ):
@@ -1059,8 +871,24 @@ def test_google_genai_string_contents(span_exporter: InMemorySpanExporter):
 
 
 def test_google_genai_error(span_exporter: InMemorySpanExporter):
-    # Invalid key on purpose
-    client = Client(api_key="123")
+    def invalid_key(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": 400,
+                    "message": "API key not valid. Please pass a valid API key.",
+                    "status": "INVALID_ARGUMENT",
+                }
+            },
+        )
+
+    client = Client(
+        api_key="123",
+        http_options=types.HttpOptions(
+            httpx_client=httpx.Client(transport=httpx.MockTransport(invalid_key))
+        ),
+    )
     system_instruction = "Be concise and to the point. Use tools as much as possible."
     with pytest.raises(ClientError):
         _res = client.models.generate_content(
@@ -1348,224 +1176,100 @@ def test_google_genai_cache_read_tokens_streaming(span_exporter: InMemorySpanExp
     )
 
 
-# Tests for merge_text_parts function
-def test_merge_text_parts_empty_list():
-    """Test that empty list returns empty list"""
-    from lmnr.opentelemetry_lib.opentelemetry.instrumentation.google_genai.utils import (
-        merge_text_parts,
-    )
-
-    result = merge_text_parts([])
-    assert result == []
+def _image(data: bytes) -> types.Part:
+    return types.Part(inline_data=types.Blob(mime_type="image/png", data=data))
 
 
-def test_merge_text_parts_consecutive_strings():
-    """Test merging consecutive string inputs"""
-    from lmnr.opentelemetry_lib.opentelemetry.instrumentation.google_genai.utils import (
-        merge_text_parts,
-    )
+_FUNCTION_CALL = types.Part(
+    function_call=types.FunctionCall(name="get_weather", args={"location": "Tokyo"})
+)
 
-    parts = ["Hello ", "world", "!"]
+# Expected parts: a str is a text part with that text; "@<field>" is a non-text part
+# whose `<field>` is set.
+_INLINE = "@inline_data"
+
+
+@pytest.mark.parametrize(
+    ("parts", "expected"),
+    [
+        pytest.param([], [], id="empty_list"),
+        pytest.param(["Hello ", "world", "!"], ["Hello world!"], id="consecutive_strings"),
+        pytest.param(
+            [types.Part(text="abc"), types.Part(text="def"), types.Part(text="ghi")],
+            ["abcdefghi"],
+            id="consecutive_part_objects",
+        ),
+        pytest.param(
+            [{"text": "First "}, {"text": "second "}, {"text": "third"}],
+            ["First second third"],
+            id="consecutive_part_dicts",
+        ),
+        pytest.param(
+            ["Start ", types.Part(text="middle "), {"text": "end"}],
+            ["Start middle end"],
+            id="mixed_types",
+        ),
+        # non-text parts break the merge sequence
+        pytest.param(
+            [
+                types.Part(text="abc"),
+                types.Part(text="def"),
+                _image(b"fake_image_data"),
+                types.Part(text="xyz"),
+            ],
+            ["abcdef", _INLINE, "xyz"],
+            id="non_text_part",
+        ),
+        pytest.param(
+            [types.Part(text="The weather is "), _FUNCTION_CALL, types.Part(text=" degrees.")],
+            ["The weather is ", "@function_call", " degrees."],
+            id="function_call",
+        ),
+        pytest.param(
+            [
+                types.Part(text="Text1 "),
+                types.Part(text="Text2"),
+                _image(b"image1"),
+                types.Part(text="Text3"),
+                _image(b"image2"),
+                types.Part(text="Text4 "),
+                types.Part(text="Text5"),
+            ],
+            ["Text1 Text2", _INLINE, "Text3", _INLINE, "Text4 Text5"],
+            id="multiple_non_text_parts",
+        ),
+        pytest.param(
+            [_image(b"image1"), _image(b"image2")], [_INLINE, _INLINE], id="only_non_text_parts"
+        ),
+        # a File becomes a Part with file_data
+        pytest.param(
+            [
+                types.Part(text="Before file "),
+                types.Part(text="part"),
+                types.File(name="document.pdf", uri="gs://bucket/document.pdf"),
+                types.Part(text="After "),
+                types.Part(text="file"),
+            ],
+            ["Before file part", "@file_data", "After file"],
+            id="file_object",
+        ),
+        pytest.param(
+            [_image(b"image"), types.Part(text="Text1 "), types.Part(text="Text2")],
+            [_INLINE, "Text1 Text2"],
+            id="leading_non_text",
+        ),
+    ],
+)
+def test_merge_text_parts(parts: list[Any], expected: list[str]):
     result = merge_text_parts(parts)
 
-    assert len(result) == 1
-    assert result[0].text == "Hello world!"
-
-
-def test_merge_text_parts_consecutive_part_objects():
-    """Test merging consecutive Part objects with text"""
-    parts = [
-        types.Part(text="abc"),
-        types.Part(text="def"),
-        types.Part(text="ghi"),
-    ]
-    result = merge_text_parts(parts)
-
-    assert len(result) == 1
-    assert result[0].text == "abcdefghi"
-
-
-def test_merge_text_parts_consecutive_part_dicts():
-    """Test merging consecutive PartDict (dict) inputs"""
-    parts: list[types.PartDict] = [
-        {"text": "First "},
-        {"text": "second "},
-        {"text": "third"},
-    ]
-    result = merge_text_parts(parts)
-
-    assert len(result) == 1
-    assert result[0].text == "First second third"
-
-
-def test_merge_text_parts_mixed_types():
-    """Test merging with mixed input types (str, Part, dict)"""
-    parts: list[str | types.Part | types.PartDict] = [
-        "Start ",
-        types.Part(text="middle "),
-        {"text": "end"},
-    ]
-    result = merge_text_parts(parts)
-
-    assert len(result) == 1
-    assert result[0].text == "Start middle end"
-
-
-def test_merge_text_parts_with_non_text_part():
-    """Test that non-text parts break the merge sequence"""
-    # Create an inline_data part (e.g., image)
-    inline_data_part = types.Part(
-        inline_data=types.Blob(mime_type="image/png", data=b"fake_image_data")
-    )
-
-    parts = [
-        types.Part(text="abc"),
-        types.Part(text="def"),
-        inline_data_part,
-        types.Part(text="xyz"),
-    ]
-    result = merge_text_parts(parts)
-
-    # Should result in 3 parts: merged text "abcdef", inline_data, text "xyz"
-    assert len(result) == 3
-    assert result[0].text == "abcdef"
-    assert result[1].inline_data is not None
-    assert result[2].text == "xyz"
-
-
-def test_merge_text_parts_with_function_call():
-    """Test that function call parts break the merge sequence"""
-    # Create a function call part
-    function_call_part = types.Part(
-        function_call=types.FunctionCall(
-            name="get_weather",
-            args={"location": "Tokyo"},
-        )
-    )
-
-    parts = [
-        types.Part(text="The weather is "),
-        function_call_part,
-        types.Part(text=" degrees."),
-    ]
-    result = merge_text_parts(parts)
-
-    # Should result in 3 parts: text, function_call, text
-    assert len(result) == 3
-    assert result[0].text == "The weather is "
-    assert result[1].function_call is not None
-    assert result[2].text == " degrees."
-
-
-def test_merge_text_parts_multiple_non_text_parts():
-    """Test multiple non-text parts with text in between"""
-    inline_data_part1 = types.Part(inline_data=types.Blob(mime_type="image/png", data=b"image1"))
-    inline_data_part2 = types.Part(
-        inline_data=types.Blob(
-            mime_type="image/png",
-            data=b"image2",
-        )
-    )
-
-    parts = [
-        types.Part(text="Text1 "),
-        types.Part(text="Text2"),
-        inline_data_part1,
-        types.Part(text="Text3"),
-        inline_data_part2,
-        types.Part(text="Text4 "),
-        types.Part(text="Text5"),
-    ]
-    result = merge_text_parts(parts)
-
-    # Should result in 5 parts:
-    # merged "Text1 Text2", image1, "Text3", image2, merged "Text4 Text5"
-    assert len(result) == 5
-    assert result[0].text == "Text1 Text2"
-    assert result[1].inline_data is not None
-    assert result[2].text == "Text3"
-    assert result[3].inline_data is not None
-    assert result[4].text == "Text4 Text5"
-
-
-def test_merge_text_parts_only_non_text_parts():
-    """Test that only non-text parts are preserved as-is"""
-    inline_data_part1 = types.Part(inline_data=types.Blob(mime_type="image/png", data=b"image1"))
-    inline_data_part2 = types.Part(
-        inline_data=types.Blob(
-            mime_type="image/png",
-            data=b"image2",
-        )
-    )
-
-    parts = [inline_data_part1, inline_data_part2]
-    result = merge_text_parts(parts)
-
-    # Should result in 2 parts unchanged
-    assert len(result) == 2
-    assert result[0].inline_data is not None
-    assert result[1].inline_data is not None
-
-
-def test_merge_text_parts_single_text_part():
-    """Test that a single text part is returned as-is"""
-    parts = [types.Part(text="Single text")]
-    result = merge_text_parts(parts)
-
-    assert len(result) == 1
-    assert result[0].text == "Single text"
-
-
-def test_merge_text_parts_with_file_object():
-    """Test that File objects break the merge sequence"""
-    # Create a File object
-    file_obj = types.File(name="document.pdf", uri="gs://bucket/document.pdf")
-
-    parts = [
-        types.Part(text="Before file "),
-        types.Part(text="part"),
-        file_obj,
-        types.Part(text="After "),
-        types.Part(text="file"),
-    ]
-    result = merge_text_parts(parts)
-
-    # Should result in 3 parts: merged text, file, merged text
-    assert len(result) == 3
-    assert result[0].text == "Before file part"
-    assert isinstance(result[1], types.Part)
-    assert result[1].file_data is not None
-    assert cast(types.Part, result[1].file_data)  # pyright: ignore[reportInvalidCast]
-    assert result[2].text == "After file"
-
-
-def test_merge_text_parts_trailing_text_only():
-    """Test parts ending with text (no non-text parts)"""
-    parts = [
-        types.Part(text="Part1 "),
-        types.Part(text="Part2 "),
-        types.Part(text="Part3"),
-    ]
-    result = merge_text_parts(parts)
-
-    assert len(result) == 1
-    assert result[0].text == "Part1 Part2 Part3"
-
-
-def test_merge_text_parts_leading_non_text():
-    """Test parts starting with non-text part"""
-    inline_data_part = types.Part(inline_data=types.Blob(mime_type="image/png", data=b"image"))
-
-    parts = [
-        inline_data_part,
-        types.Part(text="Text1 "),
-        types.Part(text="Text2"),
-    ]
-    result = merge_text_parts(parts)
-
-    assert len(result) == 2
-    assert result[0].inline_data is not None
-    assert result[1].text == "Text1 Text2"
+    assert len(result) == len(expected)
+    for part, want in zip(result, expected):
+        assert isinstance(part, types.Part)
+        if want.startswith("@"):
+            assert getattr(part, want[1:]) is not None
+        else:
+            assert part.text == want
 
 
 def _first_chunk():

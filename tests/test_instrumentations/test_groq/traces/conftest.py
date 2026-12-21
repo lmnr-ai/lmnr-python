@@ -34,21 +34,26 @@ def async_groq_client():
 
 
 @pytest.fixture(scope="function")
-def instrument_legacy(tracer_provider: TracerProvider) -> Generator[GroqInstrumentor]:
+def instrumentor(tracer_provider: TracerProvider) -> Generator[GroqInstrumentor]:
     instrumentor = GroqInstrumentor()
-    instrumentor.instrument(
-        tracer_provider=tracer_provider,
-    )
+    was_already_instrumented = instrumentor.is_instrumented_by_opentelemetry
+    if not was_already_instrumented:
+        instrumentor.instrument(
+            tracer_provider=tracer_provider,
+        )
 
     yield instrumentor
 
-    instrumentor.uninstrument()
+    # Only uninstrument if we instrumented it ourselves: the session's
+    # `Laminar.initialize` already instrumented it for every later test.
+    if not was_already_instrumented and instrumentor.is_instrumented_by_opentelemetry:
+        instrumentor.uninstrument()
 
 
 @pytest.fixture(autouse=True)
-def environment():
+def environment(monkeypatch: pytest.MonkeyPatch):
     if not os.environ.get("GROQ_API_KEY"):
-        os.environ["GROQ_API_KEY"] = "api-key"
+        monkeypatch.setenv("GROQ_API_KEY", "api-key")
 
 
 @pytest.fixture(scope="module")

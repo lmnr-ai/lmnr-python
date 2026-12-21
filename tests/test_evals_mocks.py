@@ -25,14 +25,18 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+from _net import IS_LINUX
 
 from lmnr.evals import AgentContext, Case, EvalConfigError, VerifyContext, layer, relay
 from lmnr.evals.context import HttpResponse, Secrets, relay_http
 from lmnr.evals.describe import describe
+from lmnr.evals.describe import main as describe_main
 from lmnr.evals.layer import LaminarLayer
 from lmnr.evals.mocks import host
 from lmnr.evals.mocks.server import MockServer, StartupError, http_server
 from lmnr.evals.runner import find_runner, load_module
+
+pytestmark = pytest.mark.usefixtures("isolated_eval_imports")
 
 SPEC_DIR = Path(__file__).resolve().parent.parent / "spec" / "lmnr-mock"
 TOKEN = "t" * 32
@@ -134,11 +138,7 @@ def evals_root(tmp_path: Path):
     eval_path = root / "refunds" / "agent" / "eval.py"
     eval_path.parent.mkdir(parents=True)
     _ = eval_path.write_text(textwrap.dedent(HANDLERS))
-    saved_path, saved_modules = list(sys.path), set(sys.modules)
-    yield root
-    sys.path[:] = saved_path
-    for name in set(sys.modules) - saved_modules:
-        del sys.modules[name]
+    return root
 
 
 def make_case(tmp_path: Path) -> Case:
@@ -449,7 +449,7 @@ def test_concurrent_calls_are_serialized(evals_root: Path, tmp_path: Path):
     state of every call before it."""
     server = server_for(evals_root, make_case(tmp_path))
     httpd = http_server(server)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True).start()
     url = f"http://127.0.0.1:{httpd.server_address[1]}/_lmnr/v1/{TOKEN}/fn/counter.next"
 
     def one(_: int) -> dict[str, Any]:
@@ -464,6 +464,7 @@ def test_concurrent_calls_are_serialized(evals_root: Path, tmp_path: Path):
             values = list(pool.map(one, range(64)))
     finally:
         httpd.shutdown()
+        httpd.server_close()
     assert sorted(v["index"] for v in values) == list(range(64))
     assert all(v["n"] == v["index"] + 1 == v["earlier"] + 1 for v in values)
     assert [c["index"] for c in server.calls] == list(range(64))
@@ -661,89 +662,100 @@ def layer_install_line(result: dict[str, Any]) -> str:
     return next(line for line in text.splitlines() if line.startswith("RUN uv pip install"))
 
 
-def test_mock_dependencies_default_to_the_pyproject(tmp_path: Path):
-    path = dependencies_runner(tmp_path / "evals", pyproject=PYPROJECT)
-    result = describe(path)
-    # lmnr is dropped silently: the layer pins it.
-    assert result["mock_dependencies"] == ["anthropic>=2.4.0", "pydantic"]
-    assert layer_install_line(result).endswith(" 'anthropic>=2.4.0' pydantic")
-    [uv_source, local_path] = result["warnings"]
-    assert "'shared-lib' from pyproject.toml" in uv_source
-    assert "[tool.uv.sources]" in uv_source
-    assert (
-        'add an installable spec to mock_dependencies: [mock.PROJECT_DEPENDENCIES, "shared-lib'
-        in (uv_source)
-    )
-    assert "'local-pkg @ file:///srv/local-pkg' from pyproject.toml" in local_path
-    assert "a local path" in local_path
-
-
-def test_mock_dependencies_default_to_the_pep_723_block(tmp_path: Path):
-    path = dependencies_runner(tmp_path / "evals", script=SCRIPT)
-    result = describe(path)
-    assert result["mock_dependencies"] == ["httpx>=0.27", "anthropic>=2.4.0"]
-    [warning] = result["warnings"]
-    assert "'./vendor/thing' from eval.py's # /// script block" in warning
-
-
-def test_mock_dependencies_default_to_both_without_duplicates(tmp_path: Path):
-    path = dependencies_runner(tmp_path / "evals", pyproject=PYPROJECT, script=SCRIPT)
-    result = describe(path)
-    assert result["mock_dependencies"] == ["anthropic>=2.4.0", "pydantic", "httpx>=0.27"]
-    assert len(result["warnings"]) == 3
-
-
-def test_project_dependencies_marker_expands_in_place(tmp_path: Path):
-    path = dependencies_runner(
-        tmp_path / "evals",
-        pyproject=PYPROJECT,
-        deps='["extra>=1", mock.PROJECT_DEPENDENCIES, "lmnr==0.1", "shared-lib>=1"]',
-    )
-    result = describe(path)
-    assert result["mock_dependencies"] == [
-        "extra>=1",
-        "anthropic>=2.4.0",
-        "pydantic",
-        "shared-lib>=1",
-    ]
-    # shared-lib has an installable spec now; local-pkg still warns.
-    [warning] = result["warnings"]
-    assert "local-pkg" in warning
-
-
-def test_a_mock_dependencies_list_replaces_the_default(tmp_path: Path):
-    path = dependencies_runner(
-        tmp_path / "evals", pyproject=PYPROJECT, script=SCRIPT, deps='["httpx"]'
-    )
-    result = describe(path)
-    assert (result["mock_dependencies"], result["warnings"]) == (["httpx"], [])
-    path = dependencies_runner(tmp_path / "empty", pyproject=PYPROJECT, deps="[]")
-    assert describe(path)["mock_dependencies"] == []
+LMNR_PIN = f"lmnr=={importlib.metadata.version('lmnr')}"
+SHARED_LIB_WARNING = (
+    "'shared-lib' from pyproject.toml",
+    "[tool.uv.sources]",
+    'add an installable spec to mock_dependencies: [mock.PROJECT_DEPENDENCIES, "shared-lib',
+)
+LOCAL_PKG_WARNING = ("'local-pkg @ file:///srv/local-pkg' from pyproject.toml", "a local path")
+NO_MOCKS_WARNING = (
+    "E.mock_dependencies is ignored: the runner has no mocks, so nothing imports eval.py "
+    + "in the container.",
+)
+MARKER = '["extra>=1", mock.PROJECT_DEPENDENCIES, "lmnr==0.1", "shared-lib>=1"]'
 
 
 @pytest.mark.parametrize(
-    "pyproject",
-    [None, "[tool.ruff]\nline-length = 100\n", '[project]\nname = "evals"\nversion = "0"\n'],
+    ("pyproject", "script", "mocks", "deps", "resolved", "warnings"),
+    [
+        # lmnr is dropped silently: the layer pins it.
+        (
+            PYPROJECT,
+            "",
+            True,
+            None,
+            ["anthropic>=2.4.0", "pydantic"],
+            [SHARED_LIB_WARNING, LOCAL_PKG_WARNING],
+        ),
+        (
+            None,
+            SCRIPT,
+            True,
+            None,
+            ["httpx>=0.27", "anthropic>=2.4.0"],
+            [("'./vendor/thing' from eval.py's # /// script block",)],
+        ),
+        (
+            PYPROJECT,
+            SCRIPT,
+            True,
+            None,
+            ["anthropic>=2.4.0", "pydantic", "httpx>=0.27"],
+            [SHARED_LIB_WARNING, LOCAL_PKG_WARNING, ("./vendor/thing",)],
+        ),
+        # shared-lib has an installable spec now; local-pkg still warns.
+        (
+            PYPROJECT,
+            "",
+            True,
+            MARKER,
+            ["extra>=1", "anthropic>=2.4.0", "pydantic", "shared-lib>=1"],
+            [LOCAL_PKG_WARNING],
+        ),
+        (PYPROJECT, SCRIPT, True, '["httpx"]', ["httpx"], []),
+        (PYPROJECT, "", True, "[]", [], []),
+        (None, "", True, None, [], []),
+        ("[tool.ruff]\nline-length = 100\n", "", True, None, [], []),
+        ('[project]\nname = "evals"\nversion = "0"\n', "", True, None, [], []),
+        (PYPROJECT, "", False, None, [], []),
+        (None, "", False, '["httpx"]', [], [NO_MOCKS_WARNING]),
+    ],
+    ids=[
+        "default-pyproject",
+        "default-pep-723",
+        "default-both-deduplicated",
+        "marker-expands-in-place",
+        "list-replaces-default",
+        "empty-list-replaces-default",
+        "no-pyproject",
+        "pyproject-without-project",
+        "project-without-dependencies",
+        "no-mocks",
+        "no-mocks-explicit-list-ignored",
+    ],
 )
-def test_no_project_dependencies(tmp_path: Path, pyproject: str | None):
-    path = dependencies_runner(tmp_path / "evals", pyproject=pyproject)
+def test_mock_dependencies_resolution(
+    tmp_path: Path,
+    pyproject: str | None,
+    script: str,
+    mocks: bool,
+    deps: str | None,
+    resolved: list[str],
+    warnings: list[tuple[str, ...]],
+):
+    """By default the evals project's dependencies (pyproject.toml, then the
+    PEP 723 block) minus lmnr; a `mock_dependencies` list replaces them."""
+    path = dependencies_runner(
+        tmp_path / "evals", pyproject=pyproject, script=script, mocks=mocks, deps=deps
+    )
     result = describe(path)
-    assert (result["mock_dependencies"], result["warnings"]) == ([], [])
-    assert layer_install_line(result).endswith(f"lmnr=={importlib.metadata.version('lmnr')}")
-
-
-def test_runners_without_mocks_install_no_dependencies(tmp_path: Path):
-    path = dependencies_runner(tmp_path / "evals", pyproject=PYPROJECT, mocks=False)
-    result = describe(path)
-    assert (result["mock_dependencies"], result["warnings"]) == ([], [])
-    assert layer_install_line(result).endswith(f"lmnr=={importlib.metadata.version('lmnr')}")
-    path = dependencies_runner(tmp_path / "explicit", mocks=False, deps='["httpx"]')
-    result = describe(path)
-    assert result["mock_dependencies"] == []
-    assert result["warnings"] == [
-        "E.mock_dependencies is ignored: the runner has no mocks, so nothing imports eval.py "
-        + "in the container."
-    ]
+    assert result["mock_dependencies"] == resolved
+    assert len(result["warnings"]) == len(warnings)
+    for warning, parts in zip(result["warnings"], warnings, strict=True):
+        assert all(part in warning for part in parts), (warning, parts)
+    tail = " ".join(shlex.quote(d) for d in resolved) if resolved else LMNR_PIN
+    assert layer_install_line(result).endswith(f" {tail}")
 
 
 @pytest.mark.parametrize(
@@ -795,16 +807,13 @@ def test_describe_lists_mocks_and_the_layer(evals_root: Path):
     ) in text
 
 
-def test_describe_cli_takes_the_layer_requirement(evals_root: Path):
+def test_describe_cli_takes_the_layer_requirement(
+    evals_root: Path, capsys: pytest.CaptureFixture[str]
+):
     path = evals_root / "refunds" / "agent" / "eval.py"
     spec = "lmnr @ git+https://github.com/lmnr-ai/lmnr-python@feat/x"
-    out = subprocess.run(
-        [sys.executable, "-m", "lmnr.evals.describe", str(path), f"--layer-lmnr={spec}"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    result = json.loads(out.stdout)
+    assert describe_main([str(path), f"--layer-lmnr={spec}"]) == 0
+    result = json.loads(capsys.readouterr().out)
     assert result["laminar_layer"]["lmnr"] == spec
     text = result["images"]["refunds-evals"]["dockerfile_text"]
     assert "apt-get install -y --no-install-recommends git" in text
@@ -887,13 +896,15 @@ def test_lifecycle_in_a_container_like_shell(evals_root: Path, tmp_path: Path, h
         # The uploaded files are gone before setup.
         temp = next(c.split()[-1] for c in env.commands if c.startswith("mkdir -m 700 "))
         assert not Path(temp).exists()
-        # The process: named `relay`, nothing telling in its arguments.
-        comm = Path(f"/proc/{running.pid}/comm").read_text().strip()
-        args = Path(f"/proc/{running.pid}/cmdline").read_bytes().split(b"\0")
-        after_script = b" ".join(args[args.index(relay.__file__.encode()) + 1 :]).decode()
-        assert comm == "relay"
-        assert after_script.startswith("serve /tmp/.")
-        assert not any(word in after_script for word in FORBIDDEN), after_script
+        # The process: named `relay`, nothing telling in its arguments (Linux:
+        # `/proc` and `prctl`, which is where the relay runs).
+        if IS_LINUX:
+            comm = Path(f"/proc/{running.pid}/comm").read_text().strip()
+            args = Path(f"/proc/{running.pid}/cmdline").read_bytes().split(b"\0")
+            after_script = b" ".join(args[args.index(relay.__file__.encode()) + 1 :]).decode()
+            assert comm == "relay"
+            assert after_script.startswith("serve /tmp/.")
+            assert not any(word in after_script for word in FORBIDDEN), after_script
 
         url = running.env["LMNR_MOCK_URL"]
         assert url.startswith("http://127.0.0.1:") and len(url.rsplit("/", 1)[1]) == 32
@@ -1004,22 +1015,24 @@ def test_a_server_that_fails_its_health_check_is_killed(
 
 
 @pytest.mark.parametrize(
-    ("lmnr", "deps"),
+    ("lmnr", "deps", "needs_git"),
     [
-        ("lmnr @ git+https://github.com/lmnr-ai/lmnr-python@feat/x", ()),
-        ("lmnr==0.8.0", ("crm-sdk @ git+https://github.com/acme/crm-sdk@v2",)),
-        (None, ("crm-sdk @ git+https://github.com/acme/crm-sdk@v2",)),
+        ("lmnr @ git+https://github.com/lmnr-ai/lmnr-python@feat/x", (), True),
+        ("lmnr==0.8.0", ("crm-sdk @ git+https://github.com/acme/crm-sdk@v2",), True),
+        (None, ("crm-sdk @ git+https://github.com/acme/crm-sdk@v2",), True),
+        ("lmnr==0.8.0", ("anthropic>=2",), False),
     ],
+    ids=["vcs-lmnr", "vcs-dependency", "vcs-dependency-no-lmnr", "no-vcs"],
 )
-def test_layer_installs_git_for_any_vcs_requirement(lmnr: str | None, deps: tuple[str, ...]):
+def test_layer_installs_git_only_for_vcs_requirements(
+    lmnr: str | None, deps: tuple[str, ...], needs_git: bool
+):
     text = "\n".join(LaminarLayer(lmnr, deps).bundle_stages(str))
-    assert "apt-get install -y --no-install-recommends git" in text
-    assert all(shlex.quote(d) in text for d in deps)
-
-
-def test_layer_skips_git_without_vcs_requirements():
-    text = "\n".join(LaminarLayer("lmnr==0.8.0", ("anthropic>=2",)).bundle_stages(str))
-    assert "git" not in text
+    if needs_git:
+        assert "apt-get install -y --no-install-recommends git" in text
+        assert all(shlex.quote(d) in text for d in deps)
+    else:
+        assert "git" not in text
 
 
 def test_mock_calls_without_mocks_or_log(tmp_path: Path):
