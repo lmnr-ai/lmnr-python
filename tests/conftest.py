@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from _vcr_leaks import check_and_restore
 from opentelemetry import context as context_api
 from opentelemetry.context import Context
 from opentelemetry.sdk.trace.export import SpanExporter
@@ -18,6 +19,18 @@ from lmnr.sdk.client.asynchronous.async_client import AsyncLaminarClient
 from lmnr.sdk.client.synchronous.sync_client import LaminarClient
 
 pytest_plugins = ("pytest_asyncio",)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, None, None]:
+    """Fail the test whose VCR patches outlive it (see `tests/_vcr_leaks.py`).
+    A hook, not a fixture: it must run after pytest-recording's cassette closes."""
+    try:
+        return (yield)
+    finally:
+        report = check_and_restore(item.nodeid)
+        if report is not None:
+            pytest.fail(report, pytrace=False)
 
 
 @pytest.fixture(scope="session")
