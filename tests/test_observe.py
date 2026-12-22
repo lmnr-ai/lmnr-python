@@ -1,6 +1,7 @@
 import json
 import uuid
 from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any, cast
 
 import pytest
@@ -1035,6 +1036,109 @@ async def test_observe_simple_generator_async(span_exporter: InMemorySpanExporte
     assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.output"])) == ["foo", "bar"]
     assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
     assert (spans[0].attributes or {})["lmnr.span.path"] == ("observed_foo",)
+
+
+def test_observe_generator_send_and_return(span_exporter: InMemorySpanExporter):
+    @observe()
+    def observed_foo() -> Generator[str, str, str]:
+        received = yield "foo"
+        return f"got {received}"
+
+    gen = observed_foo()
+    assert next(gen) == "foo"
+    with pytest.raises(StopIteration) as exc_info:
+        _ = gen.send("bar")
+    assert exc_info.value.value == "got bar"
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.output"])) == ["foo"]
+
+
+def test_observe_generator_as_context_manager(span_exporter: InMemorySpanExporter):
+    events: list[str] = []
+
+    @contextmanager
+    @observe()
+    def transaction() -> Generator[str]:
+        try:
+            yield "connection"
+            events.append("commit")
+        except ValueError:
+            events.append("rollback")
+            raise
+        finally:
+            events.append("close")
+
+    with pytest.raises(ValueError, match="boom"), transaction():
+        raise ValueError("boom")
+    assert events == ["rollback", "close"]
+
+    events.clear()
+    with transaction() as connection:
+        assert connection == "connection"
+    assert events == ["commit", "close"]
+
+    failed, succeeded = span_exporter.get_finished_spans()
+    assert failed.status.status_code == trace.StatusCode.ERROR
+    assert succeeded.status.status_code == trace.StatusCode.UNSET
+
+
+@pytest.mark.asyncio
+async def test_observe_async_generator_as_context_manager(span_exporter: InMemorySpanExporter):
+    events: list[str] = []
+
+    @asynccontextmanager
+    @observe()
+    async def transaction() -> AsyncGenerator[str]:
+        try:
+            yield "connection"
+            events.append("commit")
+        except ValueError:
+            events.append("rollback")
+            raise
+        finally:
+            events.append("close")
+
+    with pytest.raises(ValueError, match="boom"):
+        async with transaction():
+            raise ValueError("boom")
+    assert events == ["rollback", "close"]
+
+    events.clear()
+    async with transaction() as connection:
+        assert connection == "connection"
+    assert events == ["commit", "close"]
+
+    failed, succeeded = span_exporter.get_finished_spans()
+    assert failed.status.status_code == trace.StatusCode.ERROR
+    assert succeeded.status.status_code == trace.StatusCode.UNSET
+
+
+@pytest.mark.asyncio
+async def test_observe_async_generator_send_and_close(span_exporter: InMemorySpanExporter):
+    events: list[str] = []
+
+    @observe()
+    async def observed_foo() -> AsyncGenerator[str, str]:
+        try:
+            received = yield "foo"
+            yield f"got {received}"
+        finally:
+            events.append("close")
+
+    gen = observed_foo()
+    assert await anext(gen) == "foo"
+    assert await gen.asend("bar") == "got bar"
+    await gen.aclose()
+    assert events == ["close"]
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.output"])) == [
+        "foo",
+        "got bar",
+    ]
 
 
 def test_start_active_span_with_observe(span_exporter: InMemorySpanExporter):

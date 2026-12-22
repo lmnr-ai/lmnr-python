@@ -1,11 +1,13 @@
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Generator
 from functools import wraps
+from types import TracebackType
 from typing import Any, Literal, TypeVar, cast
 
 from opentelemetry import context as context_api
 from opentelemetry.sdk.trace import Span as SdkSpan
 from opentelemetry.trace import Span, Status, StatusCode
+from typing_extensions import override
 
 from lmnr.opentelemetry_lib.tracing.attributes import (
     ASSOCIATION_PROPERTIES,
@@ -418,18 +420,48 @@ def async_observe_base(
     return decorate
 
 
+class _RecordingGenerator(Generator[T, Any, Any]):
+    """Pass everything through to `gen`, recording what it yields in `results`."""
+
+    def __init__(self, gen: Generator[T, Any, Any], results: list[T]):
+        self._gen: Generator[T, Any, Any] = gen
+        self._results: list[T] = results
+
+    @override
+    def send(self, value: Any, /) -> T:
+        part = self._gen.send(value)
+        self._results.append(part)
+        return part
+
+    @override
+    def throw(
+        self,
+        typ: Any,
+        val: Any = None,
+        tb: TracebackType | None = None,
+        /,
+    ) -> T:
+        # `yield from` passes the exception instance alone
+        part = self._gen.throw(typ) if val is None and tb is None else self._gen.throw(typ, val, tb)
+        self._results.append(part)
+        return part
+
+    @override
+    def close(self) -> None:
+        _ = self._gen.close()
+
+
 def _handle_generator(
     span: Span,
     res: Generator[T, Any, Any],
     ignore_output: bool = False,
     output_formatter: Callable[..., str] | None = None,
     did_push_context: bool = True,
-) -> Generator[T]:
-    results = []
+) -> Generator[T, Any, Any]:
+    results: list[T] = []
     try:
-        for part in res:
-            results.append(part)  # pyright: ignore[reportUnknownMemberType]
-            yield part
+        # `yield from` keeps `send()`, `throw()`, `close()` and the return value working
+        return (yield from _RecordingGenerator(res, results))
     except Exception as e:
         _process_exception(span, e)
         raise
@@ -444,12 +476,26 @@ async def _ahandle_generator(
     ignore_output: bool = False,
     output_formatter: Callable[..., str] | None = None,
     did_push_context: bool = True,
-) -> AsyncGenerator[T]:
-    results = []
+) -> AsyncGenerator[T, Any]:
+    results: list[T] = []
     try:
-        async for part in res:
-            results.append(part)  # pyright: ignore[reportUnknownMemberType]
-            yield part
+        # There is no `yield from` in async generators, so pass `asend()`, `athrow()`
+        # and `aclose()` on to `res` by hand.
+        try:
+            part = await anext(res)
+            while True:
+                results.append(part)
+                try:
+                    sent = yield part
+                except GeneratorExit:
+                    await res.aclose()
+                    raise
+                except BaseException as e:
+                    part = await res.athrow(e)
+                else:
+                    part = await res.asend(sent)
+        except StopAsyncIteration:
+            pass
     except Exception as e:
         _process_exception(span, e)
         raise
