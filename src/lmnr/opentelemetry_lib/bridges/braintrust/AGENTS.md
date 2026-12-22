@@ -45,9 +45,9 @@
 - Attachments stay as Braintrust's reference objects inside input / output; their bytes are never read.
 - Upstream gap: Braintrust's Python LangChain handler records an AI message's tool calls in the next call's input, but not in the generation that produced them (the output is `content: ""` only).
 
-## Tests (`tests/test_braintrust/`)
+## Tests (`tests/test_bridges/test_braintrust/`)
 
 - `conftest.FakeBraintrust`: a local Braintrust API (login, project registration, `/version` with a configurable `logs3_payload_max_bytes` for the overflow path, `/logs3`, `/logs3/overflow`, object store). `new_logger` resets Braintrust's global state first (it reads `BRAINTRUST_OTEL_COMPAT` when the state is created). `BRAINTRUST_FLUSH_DELAY_MS` is raised so only explicit flushes upload, keeping batches deterministic (older braintrust versions ignore it, so the traffic test is only deterministic on the dev pin).
 - `fixtures/js_sdk_rows.json`: the JS SDK's rows (braintrust 4.0.0) for the same scenarios, copied from lmnr-ts `test/braintrust-bridge/fixtures/js-sdk-rows.json` (re-record there), replayed by the `test_js_*` tests. The TS tests replay a copy of `python_sdk_rows.json` too; copy it over after re-recording. Differences in JS rows: `instructions` of a Responses call only in `metadata.instructions` (prepended as the system message), errors as `message\n\nType: message\n    at ...`.
-- `fixtures/python_sdk_rows.json`: rows braintrust 0.54.0 uploaded for each integration; re-record with `uv run python tests/test_braintrust/fixtures/record.py tests/test_braintrust/fixtures/python_sdk_rows.json` (mocked providers, no keys). `test_fixtures.py` replays it through the recorder.
+- `fixtures/python_sdk_rows.json`: rows braintrust 0.54.0 uploaded for each integration; re-record with `uv run python tests/test_bridges/test_braintrust/fixtures/record.py tests/test_bridges/test_braintrust/fixtures/python_sdk_rows.json` (mocked providers, no keys). `test_fixtures.py` replays it through the recorder.
 - `test_initialize.py`: what `Laminar.initialize(bridges=["braintrust"])` passes to a mocked `init_tracing`.

@@ -43,7 +43,7 @@ app-server does not translate openinference's attributes (`llm.input_messages.N.
 - Errors: openinference usually records an `exception` event; a span that only ends with ERROR status gets a synthesized one on the copy (`error_event`), since that event is what marks a span failed in Laminar.
 - Same rules as the TS bridge's `bridges/openinference/translate.ts`; keep them in step.
 
-## Tests (`tests/test_openinference/`)
+## Tests (`tests/test_bridges/test_openinference/`)
 
 - `test_translator.py` runs `fixtures/python_payloads.json`: what the OpenAI (chat, streamed chat, Responses) and Anthropic instrumentors really recorded for a two-call tool loop, plus manual `OITracer` spans (`fixtures/README.md` says how to re-record).
 - `test_bridge.py` drives real `OITracer`s on an openinference provider, a plain SDK provider, `arize.otel.TracerProvider` / `register` and `phoenix.otel.register` (endpoints at `127.0.0.1:1`, never contacted: tests record with their own exporter). `test_initialize.py` checks what `Laminar.initialize` derives (mocked `init_tracing`).

@@ -55,16 +55,6 @@ def test_config_truth_table(
     assert config.replay_enabled is expect["replay_enabled"]
 
 
-def test_session_id_defaults_to_uuid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("LMNR_DEBUG", "true")
-    config = build_debug_config()
-    assert config is not None
-    # A generated uuid4 is 36 chars with 4 hyphens.
-    assert len(config.session_id) == 36
-    assert config.session_id.count("-") == 4
-
-
 def test_disabled_when_env_absent():
     assert os.environ.get("LMNR_DEBUG") is None
     assert build_debug_config() is None
@@ -231,22 +221,12 @@ def test_mints_fresh_session_when_no_file_and_no_env_id(
 
     config = build_debug_config()
     assert config is not None
+    # A generated uuid4: 36 chars with 4 hyphens.
     assert len(config.session_id) == 36
+    assert config.session_id.count("-") == 4
     assert config.session_minted is True
     assert config.local_origin is True
     assert config.replay_trace_id is None
-
-
-def test_local_origin_and_session_minted_from_env(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("LMNR_DEBUG", "true")
-    config = build_debug_config()
-    assert config is not None
-    assert config.local_origin is True
-    assert config.session_minted is True
 
 
 def test_provided_session_id_not_minted(
@@ -376,3 +356,15 @@ def test_build_from_context_none_when_no_session():
 
 def test_build_from_context_none_when_block_absent():
     assert build_debug_config_from_context(None) is None
+
+
+def test_local_origin_and_session_minted_from_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LMNR_DEBUG", "true")
+    config = build_debug_config()
+    assert config is not None
+    assert config.local_origin is True
+    assert config.session_minted is True

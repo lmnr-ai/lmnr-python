@@ -34,19 +34,25 @@ def async_anthropic_client() -> AsyncAnthropic:
 @pytest.fixture(scope="function")
 def instrumentor(tracer_provider: TracerProvider) -> Generator[AnthropicInstrumentor]:
     instrumentor = AnthropicInstrumentor()
-    instrumentor.instrument(
-        tracer_provider=tracer_provider,
-    )
+    was_already_instrumented = instrumentor.is_instrumented_by_opentelemetry
+    if not was_already_instrumented:
+        instrumentor.instrument(
+            tracer_provider=tracer_provider,
+        )
 
     yield instrumentor
 
-    instrumentor.uninstrument()
+    # Only uninstrument if we instrumented it ourselves: the session's
+    # `Laminar.initialize` already instrumented it for every later test.
+    if not was_already_instrumented and instrumentor.is_instrumented_by_opentelemetry:
+        instrumentor.uninstrument()
 
 
 @pytest.fixture(autouse=True)
-def environment():
-    if "ANTHROPIC_API_KEY" not in os.environ:
-        os.environ["ANTHROPIC_API_KEY"] = "test_api_key"
+def environment(monkeypatch: pytest.MonkeyPatch):
+    # An empty key (some shells export one) counts as unset.
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test_api_key")
 
 
 @pytest.fixture(scope="module")

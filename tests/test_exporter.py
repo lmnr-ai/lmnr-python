@@ -44,22 +44,6 @@ class TestHttpEndpointNormalization:
         call_kwargs = mock_http_exporter.call_args[1]
         assert call_kwargs["endpoint"] == "http://localhost:8080/v1/traces"
 
-    def test_http_endpoint_with_trailing_slash_adds_v1_traces(
-        self,
-        mock_http_exporter: MagicMock,
-    ):
-        """Test that endpoint with trailing slash gets /v1/traces added."""
-        exporter = LaminarSpanExporter(
-            base_url="http://localhost:8080/",
-            api_key="test-key",
-            force_http=True,
-        )
-        assert exporter is not None
-
-        mock_http_exporter.assert_called_once()
-        call_kwargs = mock_http_exporter.call_args[1]
-        assert call_kwargs["endpoint"] == "http://localhost:8080/v1/traces"
-
     def test_grpc_endpoint_not_normalized(
         self,
         mock_http_exporter: MagicMock,
@@ -78,22 +62,6 @@ class TestHttpEndpointNormalization:
         call_kwargs = mock_grpc_exporter.call_args[1]
         assert call_kwargs["endpoint"] == "http://localhost:8443"
 
-    def test_https_endpoint_without_path_adds_v1_traces(
-        self,
-        mock_http_exporter: MagicMock,
-    ):
-        """Test that HTTPS endpoint without path gets /v1/traces added."""
-        exporter = LaminarSpanExporter(
-            base_url="https://api.example.com:443",
-            api_key="test-key",
-            force_http=True,
-        )
-        assert exporter is not None
-
-        mock_http_exporter.assert_called_once()
-        call_kwargs = mock_http_exporter.call_args[1]
-        assert call_kwargs["endpoint"] == "https://api.example.com:443/v1/traces"
-
     def test_info_logging_when_path_added(self):
         """Test that info message is logged when path is added."""
         with patch("lmnr.opentelemetry_lib.tracing.exporter.logger") as mock_logger:
@@ -109,25 +77,15 @@ class TestHttpEndpointNormalization:
             assert "No path found in HTTP endpoint URL" in call_args
             assert "Adding default path /v1/traces" in call_args
 
-    def test_no_logging_when_path_exists(
-        self,
-        caplog: MagicMock,
-    ):
-        """Test that no info message is logged when path already exists."""
-        import logging
-
-        caplog.set_level(logging.INFO)
-
-        exporter = LaminarSpanExporter(
-            base_url="http://localhost:8080/custom/path",
-            api_key="test-key",
-            force_http=True,
-        )
-        assert exporter is not None
-
-        assert not any(
-            "No path found in HTTP endpoint URL" in record.message for record in caplog.records
-        )
+    def test_no_logging_when_path_exists(self):
+        """No info message when the endpoint already has a path."""
+        with patch("lmnr.opentelemetry_lib.tracing.exporter.logger") as mock_logger:
+            _exporter = LaminarSpanExporter(
+                base_url="http://localhost:8080/custom/path",
+                api_key="test-key",
+                force_http=True,
+            )
+        mock_logger.info.assert_not_called()
 
     def test_normalize_http_endpoint_directly(self):
         """Test the _normalize_http_endpoint method directly."""

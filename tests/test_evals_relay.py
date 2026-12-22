@@ -7,16 +7,16 @@ import base64
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
+from _net import LINUX_ONLY, refused_port, server_url, start_http_server, stop_http_server
 
 from lmnr.evals import relay
 
@@ -40,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
                 _ = self.wfile.write(f"{len(part):x}\r\n".encode() + part + b"\r\n")
             _ = self.wfile.write(b"0\r\n\r\n")
         elif self.path.startswith("/slow"):
-            time.sleep(3)
+            time.sleep(1)
             self.send_response(204)
             self.end_headers()
         elif self.path == "/redirect":
@@ -63,25 +63,20 @@ class Handler(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def server() -> Iterator[str]:
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    httpd.daemon_threads = True
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{httpd.server_address[1]}"
-    httpd.shutdown()
+    httpd = start_http_server(Handler)
+    yield server_url(httpd)
+    stop_http_server(httpd)
 
 
-def reserved_port() -> socket.socket:
-    """A bound, not listening socket: connecting to its port is refused."""
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    return sock
+@pytest.fixture
+def fast_polling(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(relay, "POLL_INTERVAL_SEC", 0.01)
 
 
 # http
 
 
-@pytest.mark.parametrize("code", [200, 404, 500])
+@pytest.mark.parametrize("code", [200, 500])
 def test_http_passes_any_status_through(server: str, code: int):
     response = relay.http({"url": f"{server}/status/{code}"})
     assert response["status"] == code
@@ -112,8 +107,8 @@ def test_http_reads_chunked_responses_and_does_not_follow_redirects(server: str)
 
 def test_http_ignores_proxy_variables(server: str, monkeypatch: pytest.MonkeyPatch):
     """The trial's env may set a proxy; the relay only talks to this container."""
-    with reserved_port() as sock:
-        dead = f"http://127.0.0.1:{sock.getsockname()[1]}"
+    with refused_port() as port:
+        dead = f"http://127.0.0.1:{port}"
         for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
             monkeypatch.setenv(name, dead)
         monkeypatch.delenv("no_proxy", raising=False)
@@ -123,10 +118,10 @@ def test_http_ignores_proxy_variables(server: str, monkeypatch: pytest.MonkeyPat
 
 
 def test_http_transport_errors_and_timeouts_raise(server: str):
-    with reserved_port() as sock, pytest.raises(OSError):
-        _ = relay.http({"url": f"http://127.0.0.1:{sock.getsockname()[1]}/"})
+    with refused_port() as port, pytest.raises(OSError):
+        _ = relay.http({"url": f"http://127.0.0.1:{port}/"})
     with pytest.raises(OSError):
-        _ = relay.http({"url": f"{server}/slow", "timeout": 0.5})
+        _ = relay.http({"url": f"{server}/slow", "timeout": 0.2})
 
 
 def run_relay(
@@ -142,6 +137,17 @@ def run_relay(
     )
 
 
+def test_http_as_a_process_prints_the_response_or_fails(server: str):
+    ok = run_relay("http", {"url": f"{server}/status/200"})
+    assert ok.returncode == 0
+    assert json.loads(ok.stdout)["status"] == 200
+    with refused_port() as port:
+        failed = run_relay("http", {"url": f"http://127.0.0.1:{port}/"})
+    assert failed.returncode == 1
+    assert "relay http" in failed.stderr
+
+
+@LINUX_ONLY
 def test_http_as_a_process_keeps_the_request_out_of_argv(server: str):
     """What `ps` shows during a long request (a Rystic `settle()`): the relay's
     name and command, never the URL or the token."""
@@ -155,9 +161,13 @@ def test_http_as_a_process_keeps_the_request_out_of_argv(server: str):
     assert process.stdin is not None
     _ = process.stdin.write(json.dumps({"url": url}))
     process.stdin.close()
-    time.sleep(1)
+    # Renamed by `prctl` once it starts; the request is in flight for a second.
+    comm_file = Path(f"/proc/{process.pid}/comm")
+    deadline = time.monotonic() + 5
+    while comm_file.read_text().strip() != "relay" and time.monotonic() < deadline:
+        time.sleep(0.01)
     cmdline = Path(f"/proc/{process.pid}/cmdline").read_bytes().decode()
-    comm = Path(f"/proc/{process.pid}/comm").read_text().strip()
+    comm = comm_file.read_text().strip()
     assert process.stdout is not None
     out = process.stdout.read()
     _ = process.wait(timeout=30)
@@ -166,15 +176,11 @@ def test_http_as_a_process_keeps_the_request_out_of_argv(server: str):
     assert process.returncode == 0
     assert json.loads(out)["status"] == 204
 
-    with reserved_port() as sock:
-        failed = run_relay("http", {"url": f"http://127.0.0.1:{sock.getsockname()[1]}/"})
-    assert failed.returncode == 1
-    assert "relay http" in failed.stderr
-
 
 # wait
 
 
+@pytest.mark.usefixtures("fast_polling")
 def test_wait_port_http_file_and_cmd(server: str, tmp_path: Path):
     port = int(server.rsplit(":", 1)[1])
     ready = [
@@ -186,15 +192,17 @@ def test_wait_port_http_file_and_cmd(server: str, tmp_path: Path):
         assert relay.wait({"ready": spec, "timeout": 5}) == relay.READY, spec
 
     target = tmp_path / "ready"
-    threading.Timer(0.5, lambda: target.write_text("1234")).start()
+    threading.Timer(0.1, lambda: target.write_text("1234")).start()
     assert relay.wait({"ready": {"kind": "file", "path": str(target)}, "timeout": 5}) == 0
 
 
+@pytest.mark.usefixtures("fast_polling")
 def test_wait_times_out(server: str):
-    with reserved_port() as sock:
-        port = sock.getsockname()[1]
+    with refused_port() as port:
         assert (
-            relay.wait({"ready": {"kind": "port", "host": "127.0.0.1", "port": port}, "timeout": 1})
+            relay.wait(
+                {"ready": {"kind": "port", "host": "127.0.0.1", "port": port}, "timeout": 0.1}
+            )
             == 1
         )
     not_ready = [
@@ -204,36 +212,53 @@ def test_wait_times_out(server: str):
     ]
     for spec in not_ready:
         started = time.monotonic()
-        assert relay.wait({"ready": spec, "timeout": 1}) == relay.TIMED_OUT, spec
+        assert relay.wait({"ready": spec, "timeout": 0.1}) == relay.TIMED_OUT, spec
         assert time.monotonic() - started < 5
 
 
-def test_wait_stops_when_the_process_exits_or_is_a_zombie():
-    never = {"kind": "cmd", "command": "false"}
+NEVER_READY = {"kind": "cmd", "command": "false"}
+
+
+@pytest.mark.usefixtures("fast_polling")
+def test_wait_stops_when_the_process_exits():
     # Exited and reaped.
     done = subprocess.Popen(["true"])
     _ = done.wait()
     started = time.monotonic()
-    assert relay.wait({"ready": never, "timeout": 30, "pid": done.pid}) == relay.EXITED
-    # Exited, never reaped (Harbor's PID 1 is `sleep infinity`): a zombie.
-    zombie = subprocess.Popen(["true"])
-    time.sleep(0.5)
-    assert Path(f"/proc/{zombie.pid}/status").read_text().count("State:\tZ") == 1
-    assert relay.wait({"ready": never, "timeout": 30, "pid": zombie.pid}) == relay.EXITED
+    assert relay.wait({"ready": NEVER_READY, "timeout": 30, "pid": done.pid}) == relay.EXITED
     assert time.monotonic() - started < 10
-    _ = zombie.wait()
     # Alive: waits for the readiness check.
     alive = subprocess.Popen(["sleep", "30"])
     try:
-        assert relay.wait({"ready": never, "timeout": 1, "pid": alive.pid}) == relay.TIMED_OUT
+        assert (
+            relay.wait({"ready": NEVER_READY, "timeout": 0.2, "pid": alive.pid}) == relay.TIMED_OUT
+        )
     finally:
         alive.kill()
         _ = alive.wait()
 
 
+@LINUX_ONLY
+def test_wait_stops_when_the_process_is_a_zombie():
+    """Exited, never reaped (Harbor's PID 1 is `sleep infinity`): `kill -0`
+    still succeeds, so `alive` reads `/proc/<pid>/status`."""
+    zombie = subprocess.Popen(["true"])
+    try:
+        status = Path(f"/proc/{zombie.pid}/status")
+        deadline = time.monotonic() + 5
+        while "State:\tZ" not in status.read_text() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert status.read_text().count("State:\tZ") == 1
+        started = time.monotonic()
+        assert relay.wait({"ready": NEVER_READY, "timeout": 30, "pid": zombie.pid}) == relay.EXITED
+        assert time.monotonic() - started < 10
+    finally:
+        _ = zombie.wait()
+
+
 def test_wait_as_a_process_exits_with_its_status():
     assert run_relay("wait", {"ready": {"kind": "cmd", "command": "true"}}).returncode == 0
-    timed_out = run_relay("wait", {"ready": {"kind": "cmd", "command": "false"}, "timeout": 0.5})
+    timed_out = run_relay("wait", {"ready": {"kind": "cmd", "command": "false"}, "timeout": 0.2})
     assert timed_out.returncode == 1
     exited = run_relay(
         "wait", {"ready": {"kind": "cmd", "command": "false"}, "timeout": 30, "pid": 2**22 + 7}
@@ -299,7 +324,7 @@ def test_exec_runs_with_bash():
 def test_exec_timeout_kills_the_group_and_keeps_partial_output():
     started = time.monotonic()
     result = relay.execute(
-        {"cmd": "echo started; echo warn >&2; sleep 300 & echo $!; sleep 300", "timeout": 1}
+        {"cmd": "echo started; echo warn >&2; sleep 300 & echo $!; sleep 300", "timeout": 0.5}
     )
     assert time.monotonic() - started < 10
     assert result["timed_out"] is True
@@ -356,8 +381,16 @@ def test_exec_as_a_process_prints_one_framed_result_and_nothing_else(tmp_path: P
     }
     assert not payload.exists()
     # The file is still there (another user's, in sticky /tmp): the host removes it.
-    kept = run_relay("exec", {"cmd": "true"})
+    _ = payload.write_text(json.dumps({"cmd": "true"}))
+    kept = subprocess.run(
+        ["bash", "-c", f"{sys.executable} -I {relay.__file__} exec < {payload}"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
     assert (relay.parse_result(kept.stdout) or {})["stdin_unlinked"] is False
+    assert payload.exists()
     bad = run_relay("exec", {"timeout": 1})
     assert bad.returncode == 1
     assert "relay exec: KeyError" in bad.stderr

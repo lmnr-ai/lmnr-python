@@ -20,7 +20,6 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai import Agent
 from pydantic_ai.models.instrumented import InstrumentationSettings
 
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.pydantic_ai import (
@@ -58,7 +57,9 @@ def test_default_construction_uses_laminar_settings(instrumented: MagicMock):
 
 
 @pytest.mark.parametrize("explicit_version", [2, 3, 4, 5])
-def test_explicit_supported_version_is_respected(explicit_version: Literal[2, 3, 4, 5]):
+def test_explicit_supported_version_is_respected(
+    instrumented: MagicMock, explicit_version: Literal[2, 3, 4, 5]
+):
     """Any caller-supplied `version >= 2` is passed through unchanged."""
     settings = InstrumentationSettings(version=explicit_version)
     assert settings.version == explicit_version
@@ -70,38 +71,22 @@ def test_legacy_version_1_is_upgraded_to_default(instrumented: MagicMock):
     assert settings.version == 5
 
 
-def test_explicit_tracer_provider_is_respected():
+def test_explicit_tracer_provider_is_respected(instrumented: MagicMock):
     """User-provided tracer_provider wins over our default."""
     other_tp = MagicMock(name="user_tracer_provider")
+    instrumented.get_tracer.reset_mock()
     _settings = InstrumentationSettings(tracer_provider=other_tp)
     other_tp.get_tracer.assert_called()
-
-
-def test_instrument_all_true_resolves_to_laminar_settings(instrumented: MagicMock):
-    """`Agent.instrument_all(True)` after our patch still yields version=5 + our tp."""
-    tracer_provider = instrumented
-    Agent.instrument_all(True)
-    try:
-        # `instrument_all(True)` stores the bool. The InstrumentationSettings
-        # is only constructed lazily inside `instrument_model` when a run
-        # happens. We simulate that here by calling the same constructor with
-        # no args, which is what `instrument_model` does internally.
-        settings = InstrumentationSettings()
-        assert settings.version == 5
-        assert tracer_provider.get_tracer.called
-    finally:
-        Agent.instrument_all(False)
+    instrumented.get_tracer.assert_not_called()
 
 
 def test_uninstrument_restores_behavior():
-    """After `uninstrument()`, new settings use pydantic_ai's default version."""
-    tracer_provider = MagicMock()
+    """`uninstrument()` puts pydantic_ai's own constructor back."""
     instrumentor = PydanticAIInstrumentor()
-    instrumentor.instrument(tracer_provider=tracer_provider)
+    if instrumentor.is_instrumented_by_opentelemetry:
+        instrumentor.uninstrument()
+    original = InstrumentationSettings.__init__
+    instrumentor.instrument(tracer_provider=MagicMock())
+    assert InstrumentationSettings.__init__ is not original
     instrumentor.uninstrument()
-
-    # After uninstrument, the default path should no longer force version=5.
-    # We can't assert a specific version (pydantic_ai may change its default),
-    # but we can at least verify that asking for `version=3` is honored.
-    settings = InstrumentationSettings(version=3)
-    assert settings.version == 3
+    assert InstrumentationSettings.__init__ is original

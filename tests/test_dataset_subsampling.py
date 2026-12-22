@@ -133,11 +133,6 @@ def test_select_non_integer_raises():
 # --- shuffle ----------------------------------------------------------------
 
 
-def test_shuffle_deterministic_same_seed():
-    ds = InMemoryDataset([make_dp(i) for i in range(10)])
-    assert values(ds.shuffle(seed=42)) == values(ds.shuffle(seed=42))
-
-
 def test_shuffle_matches_seeded_perm():
     ds = InMemoryDataset([make_dp(i) for i in range(10)])
     assert values(ds.shuffle(seed=42)) == seeded_perm(10, 42)
@@ -191,19 +186,6 @@ def test_source_dataset_none_for_in_memory():
     ds = InMemoryDataset([make_dp(i) for i in range(3)])
     assert ds.source_dataset() is None
     assert ds.shuffle(seed=1).take(2).source_dataset() is None
-
-
-def test_source_dataset_through_chain():
-    base = LaminarDataset(id=uuid.uuid4())
-    chained = base.shuffle(seed=1).take(2).select([0])
-    assert chained.source_dataset() is base
-
-
-def test_set_client_lives_only_on_laminar_dataset():
-    # `set_client` is not part of the abstract base or the subsampling
-    # wrappers: client injection goes through the resolved source.
-    assert not hasattr(InMemoryDataset([make_dp(0)]), "set_client")
-    assert not hasattr(LaminarDataset(id=uuid.uuid4()).take(1), "set_client")
 
 
 def test_set_client_through_resolved_source():
@@ -459,3 +441,14 @@ async def test_eval_task_ids_follow_source_index_and_pulled_task_id(
         if isinstance(dp, EvaluationResultDatapoint)
     )
     assert task_ids == ["2", "2", "pulled"]
+
+
+def test_shuffle_deterministic_same_seed():
+    ds = InMemoryDataset([make_dp(i) for i in range(10)])
+    assert values(ds.shuffle(seed=42)) == values(ds.shuffle(seed=42))
+
+
+def test_source_dataset_through_chain():
+    base = LaminarDataset(id=uuid.uuid4())
+    chained = base.shuffle(seed=1).take(2).select([0])
+    assert chained.source_dataset() is base

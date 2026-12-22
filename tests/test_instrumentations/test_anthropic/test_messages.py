@@ -63,7 +63,7 @@ TOOLS: list[ToolParam] = [
 
 
 @pytest.mark.vcr
-def test_anthropic_message_create_legacy(
+def test_anthropic_message_create(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -91,7 +91,6 @@ def test_anthropic_message_create_legacy(
 
     anthropic_span = spans[0]
     attributes = anthropic_span.attributes or {}
-    attributes = anthropic_span.attributes or {}
 
     # Verify input messages in new format
     input_messages = json.loads(cast(str, attributes["gen_ai.input.messages"]))
@@ -115,7 +114,7 @@ def test_anthropic_message_create_legacy(
 
 
 @pytest.mark.vcr
-def test_anthropic_multi_modal_legacy(
+def test_anthropic_multi_modal(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -249,7 +248,7 @@ def test_anthropic_image_with_history(
 
 @pytest.mark.vcr
 @pytest.mark.asyncio
-async def test_anthropic_async_multi_modal_legacy(
+async def test_anthropic_async_multi_modal(
     instrumentor: Any,
     async_anthropic_client: AsyncAnthropic,
     span_exporter: InMemorySpanExporter,
@@ -303,7 +302,7 @@ async def test_anthropic_async_multi_modal_legacy(
 
 
 @pytest.mark.vcr
-def test_anthropic_message_streaming_legacy(
+def test_anthropic_message_streaming(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -362,7 +361,7 @@ def test_anthropic_message_streaming_legacy(
 
 @pytest.mark.vcr
 @pytest.mark.asyncio
-async def test_async_anthropic_message_create_legacy(
+async def test_async_anthropic_message_create(
     instrumentor: Any,
     async_anthropic_client: AsyncAnthropic,
     span_exporter: InMemorySpanExporter,
@@ -415,7 +414,7 @@ async def test_async_anthropic_message_create_legacy(
 
 @pytest.mark.vcr(record_mode="once")
 @pytest.mark.asyncio
-async def test_async_anthropic_message_streaming_legacy(
+async def test_async_anthropic_message_streaming(
     instrumentor: Any,
     async_anthropic_client: AsyncAnthropic,
     span_exporter: InMemorySpanExporter,
@@ -473,7 +472,7 @@ async def test_async_anthropic_message_streaming_legacy(
 
 
 @pytest.mark.vcr
-def test_anthropic_tools_legacy(
+def test_anthropic_tools(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -541,7 +540,7 @@ def test_anthropic_tools_legacy(
 
 
 @pytest.mark.vcr
-def test_anthropic_tools_history_legacy(
+def test_anthropic_tools_history(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -631,7 +630,7 @@ def test_anthropic_tools_history_legacy(
 
 
 @pytest.mark.vcr
-def test_anthropic_tools_streaming_legacy(
+def test_anthropic_tools_streaming(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -684,7 +683,7 @@ def test_anthropic_tools_streaming_legacy(
 
 
 @pytest.mark.vcr
-def test_with_asyncio_run_legacy(
+def test_with_asyncio_run(
     instrumentor: Any,
     async_anthropic_client: AsyncAnthropic,
     span_exporter: InMemorySpanExporter,

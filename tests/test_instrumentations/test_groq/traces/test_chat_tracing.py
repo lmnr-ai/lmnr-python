@@ -60,9 +60,7 @@ def _assert_no_legacy_attributes(span: ReadableSpan):
 
 
 @pytest.mark.vcr
-def test_chat_legacy(
-    instrument_legacy: MagicMock, groq_client: Groq, span_exporter: InMemorySpanExporter
-):
+def test_chat(instrumentor: MagicMock, groq_client: Groq, span_exporter: InMemorySpanExporter):
     response = groq_client.chat.completions.create(
         model="llama3-8b-8192",
         messages=JOKE_MESSAGES,
@@ -86,8 +84,8 @@ def test_chat_legacy(
 
 
 @pytest.mark.vcr
-def test_chat_legacy_image(
-    instrument_legacy: MagicMock,
+def test_chat_image(
+    instrumentor: MagicMock,
     groq_client: Groq,
     span_exporter: InMemorySpanExporter,
 ):
@@ -121,8 +119,8 @@ def test_chat_legacy_image(
 
 @pytest.mark.vcr
 @pytest.mark.asyncio
-async def test_async_chat_legacy(
-    instrument_legacy: MagicMock,
+async def test_async_chat(
+    instrumentor: MagicMock,
     async_groq_client: AsyncGroq,
     span_exporter: InMemorySpanExporter,
 ):
@@ -145,8 +143,8 @@ async def test_async_chat_legacy(
 
 
 @pytest.mark.vcr
-def test_chat_streaming_legacy(
-    instrument_legacy: MagicMock,
+def test_chat_streaming(
+    instrumentor: MagicMock,
     groq_client: Groq,
     span_exporter: InMemorySpanExporter,
 ):
@@ -310,7 +308,7 @@ def _assert_tool_call_span(span: ReadableSpan, streaming: bool):
     assert attrs["gen_ai.usage.reasoning.output_tokens"] == 25
 
 
-def test_chat_tool_calls(instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter):
+def test_chat_tool_calls(instrumentor: MagicMock, span_exporter: InMemorySpanExporter):
     _ = _client(_json_handler(TOOL_CALL_COMPLETION)).chat.completions.create(
         model=MODEL,
         messages=TOOL_MESSAGES,
@@ -324,7 +322,7 @@ def test_chat_tool_calls(instrument_legacy: MagicMock, span_exporter: InMemorySp
     assert _attrs(span)["gen_ai.response.id"] == "chatcmpl-tool"
 
 
-def test_chat_stream_tool_calls(instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter):
+def test_chat_stream_tool_calls(instrumentor: MagicMock, span_exporter: InMemorySpanExporter):
     stream = _client(_sse_handler(TOOL_CALL_STREAM)).chat.completions.create(
         model=MODEL,
         messages=TOOL_MESSAGES,
@@ -343,7 +341,7 @@ def test_chat_stream_tool_calls(instrument_legacy: MagicMock, span_exporter: InM
 
 @pytest.mark.asyncio
 async def test_async_chat_stream_tool_calls(
-    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+    instrumentor: MagicMock, span_exporter: InMemorySpanExporter
 ):
     stream = await _async_client(_sse_handler(TOOL_CALL_STREAM)).chat.completions.create(
         model=MODEL,
@@ -359,9 +357,7 @@ async def test_async_chat_stream_tool_calls(
     _assert_tool_call_span(_only_span(span_exporter), streaming=True)
 
 
-def test_chat_usage_without_details(
-    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
-):
+def test_chat_usage_without_details(instrumentor: MagicMock, span_exporter: InMemorySpanExporter):
     body = {
         **TOOL_CALL_COMPLETION,
         "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
@@ -375,7 +371,7 @@ def test_chat_usage_without_details(
 
 
 def test_chat_content_not_traced(
-    instrument_legacy: MagicMock,
+    instrumentor: MagicMock,
     span_exporter: InMemorySpanExporter,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -396,7 +392,7 @@ def _error_handler(_request: httpx.Request) -> httpx.Response:
 
 
 def test_chat_api_error_ends_span_with_error(
-    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+    instrumentor: MagicMock, span_exporter: InMemorySpanExporter
 ):
     client = Groq(
         api_key="test",
@@ -414,7 +410,7 @@ def test_chat_api_error_ends_span_with_error(
 
 @pytest.mark.asyncio
 async def test_async_chat_api_error_ends_span_with_error(
-    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+    instrumentor: MagicMock, span_exporter: InMemorySpanExporter
 ):
     client = AsyncGroq(
         api_key="test",
@@ -438,9 +434,7 @@ def _stream_error_handler(_request: httpx.Request) -> httpx.Response:
     )
 
 
-def test_chat_stream_error_ends_span(
-    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
-):
+def test_chat_stream_error_ends_span(instrumentor: MagicMock, span_exporter: InMemorySpanExporter):
     stream = _client(_stream_error_handler).chat.completions.create(
         model=MODEL, messages=TOOL_MESSAGES, stream=True
     )
@@ -456,7 +450,7 @@ def test_chat_stream_error_ends_span(
 
 @pytest.mark.asyncio
 async def test_async_chat_stream_error_ends_span(
-    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+    instrumentor: MagicMock, span_exporter: InMemorySpanExporter
 ):
     stream = await _async_client(_stream_error_handler).chat.completions.create(
         model=MODEL, messages=TOOL_MESSAGES, stream=True
@@ -483,7 +477,7 @@ def _two_chunk_handler(_request: httpx.Request) -> httpx.Response:
 
 
 def test_chat_stream_early_close_ends_span(
-    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+    instrumentor: MagicMock, span_exporter: InMemorySpanExporter
 ):
     stream = _client(_two_chunk_handler).chat.completions.create(
         model=MODEL, messages=TOOL_MESSAGES, stream=True
@@ -498,7 +492,7 @@ def test_chat_stream_early_close_ends_span(
 
 @pytest.mark.asyncio
 async def test_async_chat_stream_early_close_ends_span(
-    instrument_legacy: MagicMock, span_exporter: InMemorySpanExporter
+    instrumentor: MagicMock, span_exporter: InMemorySpanExporter
 ):
     stream = await _async_client(_two_chunk_handler).chat.completions.create(
         model=MODEL, messages=TOOL_MESSAGES, stream=True

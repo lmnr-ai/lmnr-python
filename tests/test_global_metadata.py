@@ -6,24 +6,11 @@ from lmnr.sdk.laminar import Laminar
 
 
 @pytest.fixture(autouse=True)
-def setup_and_teardown():
-    """Reset Laminar state before each test."""
-    # Save the current state
-    original_initialized = Laminar._Laminar__initialized  # pyright:ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownVariableType]
-    original_base_http_url = Laminar._Laminar__base_http_url  # pyright:ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownVariableType]
-    original_project_api_key = Laminar._Laminar__project_api_key  # pyright:ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownVariableType]
-
-    # Reset the initialized state for the test
+def setup_and_teardown(laminar_state: None):
+    """Each test initializes Laminar itself; `laminar_state` restores it."""
     Laminar._Laminar__initialized = False  # pyright:ignore[reportAttributeAccessIssue]
     Laminar._Laminar__base_http_url = None  # pyright:ignore[reportAttributeAccessIssue]
     Laminar._Laminar__project_api_key = None  # pyright:ignore[reportAttributeAccessIssue]
-
-    yield
-
-    # Restore the original state after test
-    Laminar._Laminar__initialized = original_initialized  # pyright:ignore[reportAttributeAccessIssue]
-    Laminar._Laminar__base_http_url = original_base_http_url  # pyright:ignore[reportAttributeAccessIssue]
-    Laminar._Laminar__project_api_key = original_project_api_key  # pyright:ignore[reportAttributeAccessIssue]
 
 
 def test_global_metadata_no_trace_metadata(span_exporter: InMemorySpanExporter):

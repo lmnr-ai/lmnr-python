@@ -11,7 +11,7 @@ from .utils import successful_spans
 
 
 @pytest.mark.vcr
-def test_anthropic_prompt_caching_legacy(
+def test_anthropic_prompt_caching(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -114,7 +114,7 @@ def test_anthropic_prompt_caching_legacy(
 
 @pytest.mark.vcr
 @pytest.mark.asyncio
-async def test_anthropic_prompt_caching_async_legacy(
+async def test_anthropic_prompt_caching_async(
     instrumentor: Any,
     async_anthropic_client: AsyncAnthropic,
     span_exporter: InMemorySpanExporter,
@@ -218,7 +218,7 @@ async def test_anthropic_prompt_caching_async_legacy(
 
 
 @pytest.mark.vcr
-def test_anthropic_prompt_caching_stream_legacy(
+def test_anthropic_prompt_caching_stream(
     instrumentor: Any,
     anthropic_client: Anthropic,
     span_exporter: InMemorySpanExporter,
@@ -325,7 +325,7 @@ def test_anthropic_prompt_caching_stream_legacy(
 
 @pytest.mark.vcr
 @pytest.mark.asyncio
-async def test_anthropic_prompt_caching_async_stream_legacy(
+async def test_anthropic_prompt_caching_async_stream(
     instrumentor: Any,
     async_anthropic_client: AsyncAnthropic,
     span_exporter: InMemorySpanExporter,

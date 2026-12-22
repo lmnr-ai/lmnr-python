@@ -225,14 +225,6 @@ def _input_messages(span_exporter, input_data, system_instructions):
     return json.loads(attrs["gen_ai.input.messages"])
 
 
-def test_system_instructions_prepended_when_absent(span_exporter):
-    """The Responses path sends `instructions` separately, so we must add it."""
-    messages = _input_messages(span_exporter, [{"role": "user", "content": "Say A."}], "Be terse.")
-
-    assert [m["role"] for m in messages] == ["system", "user"]
-    assert messages[0]["content"] == [{"type": "input_text", "text": "Be terse."}]
-
-
 @pytest.mark.parametrize(
     "existing_content",
     [

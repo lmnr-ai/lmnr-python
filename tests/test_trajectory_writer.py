@@ -490,15 +490,13 @@ def test_an_ai_sdk_tool_call_span_is_a_tool_by_name():
 
 
 @pytest.fixture
-def uninitialized(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+def uninitialized(
+    monkeypatch: pytest.MonkeyPatch, laminar_state: None
+) -> Generator[None, None, None]:
     """Laminar as if never initialized, with `init_tracing` stubbed out."""
     for name in ("LMNR_PROJECT_API_KEY", "LMNR_TRAJECTORY_PATH", "LMNR_TRAJECTORY_FORCE_EXPORT"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(Path(__file__).parent)  # no .env with a key
-    saved = {
-        name: getattr(Laminar, f"_Laminar__{name}")
-        for name in ("initialized", "project_api_key", "base_http_url")
-    }
     Laminar._Laminar__initialized = False  # pyright: ignore[reportAttributeAccessIssue]
     Laminar._Laminar__project_api_key = None  # pyright: ignore[reportAttributeAccessIssue]
     with (
@@ -508,8 +506,6 @@ def uninitialized(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None
         patch.object(Laminar, "_initialize_context_from_env"),
     ):
         yield init_tracing
-    for name, value in saved.items():
-        setattr(Laminar, f"_Laminar__{name}", value)
 
 
 def test_trajectory_path_means_local_only_without_an_api_key(

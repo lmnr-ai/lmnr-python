@@ -64,20 +64,25 @@ def test_vision_base64(
     span_exporter: InMemorySpanExporter,
     openai_client: OpenAI,
 ):
-    # Fetch the image from the URL
+    # Fetch a small image (recorded in the cassette, so replay needs no network).
+    # Wikimedia doesn't serve the image without a User-Agent.
     response = requests.get(
-        "https://upload.wikimedia.org/wikipedia/commons/"
-        "thumb/d/dd/"
-        "Gfp-wisconsin-madison-the-nature-boardwalk.jpg/"
-        "2560px-Gfp-wisconsin-madison-the-nature-boardwalk.jpg"
+        "https://upload.wikimedia.org/wikipedia/commons/b/bc/CoinEx.png",
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            )
+        },
     )
+    response.raise_for_status()
     image_data = response.content
 
     # Encode the image data to base64
     base64_image = base64.b64encode(image_data).decode("utf-8")
 
     response = openai_client.chat.completions.create(
-        model="gpt-4-vision-preview",
+        model="gpt-4o-mini",
         messages=[
             {
                 "role": "user",
@@ -85,7 +90,7 @@ def test_vision_base64(
                     {"type": "text", "text": "What is in this image?"},
                     {
                         "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"},
+                        "image_url": {"url": f"data:image/png;base64,{base64_image}"},
                     },
                 ],
             }
@@ -107,9 +112,11 @@ def test_vision_base64(
         "text": "What is in this image?",
     }
     assert input_messages[0]["content"][1]["type"] == "image_url"
-    assert input_messages[0]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert input_messages[0]["content"][1]["image_url"]["url"] == (
+        f"data:image/png;base64,{base64_image}"
+    )
 
     output_messages = json.loads(cast(str, attributes["gen_ai.output.messages"]))
     assert output_messages[0]["message"]["content"]
     assert attributes["gen_ai.request.base_url"] == "https://api.openai.com/v1/"
-    assert attributes.get("gen_ai.response.id") == "chatcmpl-AC7YAG2uy8c4VfbqJp4QkdHc5PDZ4"
+    assert attributes.get("gen_ai.response.id") == "chatcmpl-ExaE6QVxFuBtYGucUEaBzul6HfyRU"

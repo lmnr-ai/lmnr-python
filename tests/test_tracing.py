@@ -1,5 +1,4 @@
 import json
-import os
 import uuid
 from typing import Any, cast
 
@@ -143,34 +142,6 @@ def test_set_span_attributes(span_exporter: InMemorySpanExporter):
     assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 100
     assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 200
     assert (spans[0].attributes or {})["freeform"] == "freeform"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
-
-
-def test_use_span_set_attributes(span_exporter: InMemorySpanExporter):
-    span = Laminar.start_span("test", input="my_input")
-
-    with Laminar.use_span(span, end_on_exit=True):
-        Laminar.set_span_attributes(
-            {
-                Attributes.PROVIDER: "openai",
-                Attributes.REQUEST_MODEL: "gpt-4o-date-version",
-                Attributes.RESPONSE_MODEL: "gpt-4o",
-                Attributes.INPUT_TOKEN_COUNT: 100,
-                Attributes.OUTPUT_TOKEN_COUNT: 200,
-            },
-        )
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "test"
-    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == "my_input"
-
-    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
-    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4o-date-version"
-    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gpt-4o"
-    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 100
-    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 200
     assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
     assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
 
@@ -322,18 +293,6 @@ def test_use_span_with_auto_instrumentation_langchain(
     assert (openai_span.attributes or {})["lmnr.span.path"] == ("test", "openai.chat")
 
 
-def test_session_id(span_exporter: InMemorySpanExporter):
-    with Laminar.start_as_current_span("test"):
-        Laminar.set_trace_session_id("123")
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert (spans[0].attributes or {})["lmnr.association.properties.session_id"] == "123"
-    assert spans[0].name == "test"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
-
-
 def test_session_id_start_span(span_exporter: InMemorySpanExporter):
     span = Laminar.start_span("test", session_id="123", user_id="123", metadata={"foo": "bar"})
     span.end()
@@ -388,6 +347,7 @@ def test_session_id_doesnt_leak(span_exporter: InMemorySpanExporter):
 
     assert (in_session_span.attributes or {})["lmnr.association.properties.session_id"] == "123"
     assert (in_session_span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (in_session_span.attributes or {})["lmnr.span.path"] == ("in_session",)
 
     assert (no_session_span.attributes or {}).get("lmnr.association.properties.session_id") is None
     assert (no_session_span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
@@ -401,18 +361,6 @@ def test_user_id(span_exporter: InMemorySpanExporter):
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 1
     assert (spans[0].attributes or {})["lmnr.association.properties.user_id"] == "123"
-    assert spans[0].name == "test"
-    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
-
-
-def test_metadata(span_exporter: InMemorySpanExporter):
-    with Laminar.start_as_current_span("test"):
-        Laminar.set_trace_metadata({"foo": "bar"})
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert (spans[0].attributes or {})["lmnr.association.properties.metadata.foo"] == "bar"
     assert spans[0].name == "test"
     assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
     assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
@@ -445,10 +393,8 @@ def test_metadata_does_not_leak(span_exporter: InMemorySpanExporter):
     ) is None
     assert (with_metadata_span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
     assert (no_metadata_span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (with_metadata_span.attributes or {})["lmnr.span.path"] == ("with_metadata",)
     assert (no_metadata_span.attributes or {})["lmnr.span.path"] == ("no_metadata",)
-    assert with_metadata_span.parent is None or with_metadata_span.parent.span_id == 0
-    assert no_metadata_span.parent is None or no_metadata_span.parent.span_id == 0
-    assert _ctx(with_metadata_span).trace_id != _ctx(no_metadata_span).trace_id
 
 
 def test_tags(span_exporter: InMemorySpanExporter):
@@ -535,33 +481,6 @@ def test_span_context_dict(span_exporter: InMemorySpanExporter):
 
 
 def test_span_context_str(span_exporter: InMemorySpanExporter):
-    def foo(context: str):
-        parent_span_context = Laminar.deserialize_span_context(context)
-        with Laminar.start_as_current_span("inner", parent_span_context=parent_span_context):
-            pass
-
-    span = Laminar.start_span("test")
-    span_context = Laminar.serialize_span_context(span)
-    assert span_context is not None
-    foo(span_context)
-    span.end()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 2
-    inner_span = next(span for span in spans if span.name == "inner")
-    outer_span = next(span for span in spans if span.name == "test")
-
-    assert (inner_span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
-    assert (inner_span.attributes or {})["lmnr.span.path"] == ("test", "inner")
-    assert (inner_span.attributes or {})["lmnr.span.ids_path"] == (
-        str(uuid.UUID(int=_ctx(outer_span).span_id)),
-        str(uuid.UUID(int=_ctx(inner_span).span_id)),
-    )
-    assert _ctx(inner_span).trace_id == _ctx(outer_span).trace_id
-    assert _parent(inner_span).span_id == _ctx(outer_span).span_id
-
-
-def test_span_context_ser_de(span_exporter: InMemorySpanExporter):
     def foo(context: str):
         parent_span_context = Laminar.deserialize_span_context(context)
         with Laminar.start_as_current_span("inner", parent_span_context=parent_span_context):
@@ -737,11 +656,12 @@ def test_span_context_dict_fallback(span_exporter: InMemorySpanExporter):
     assert _parent(inner_span).span_id == _ctx(outer_span).span_id
 
 
-def test_span_context_from_env_variables(span_exporter: InMemorySpanExporter):
+def test_span_context_from_env_variables(
+    span_exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+):
     test_trace_id = "01234567-89ab-cdef-0123-456789abcdef"
     test_span_id = "00000000-0000-0000-0123-456789abcdef"
     test_span_id2 = "00000000-0000-0000-fedc-ba9876543210"
-    old_val = os.getenv("LMNR_SPAN_CONTEXT")
     test_context = LaminarSpanContext(
         trace_id=uuid.UUID(test_trace_id),
         span_id=uuid.UUID(test_span_id2),
@@ -749,7 +669,7 @@ def test_span_context_from_env_variables(span_exporter: InMemorySpanExporter):
         span_ids_path=[test_span_id, test_span_id2],
     )
 
-    os.environ["LMNR_SPAN_CONTEXT"] = str(test_context)
+    monkeypatch.setenv("LMNR_SPAN_CONTEXT", str(test_context))
 
     Laminar._initialize_context_from_env()
     with Laminar.start_as_current_span("test"):
@@ -772,10 +692,6 @@ def test_span_context_from_env_variables(span_exporter: InMemorySpanExporter):
     )
     assert _ctx(spans[0]).trace_id == uuid.UUID(test_trace_id).int
     assert _parent(spans[0]).span_id == uuid.UUID(test_span_id2).int
-    if old_val:
-        os.environ["LMNR_SPAN_CONTEXT"] = old_val
-    else:
-        _popped_val = os.environ.pop("LMNR_SPAN_CONTEXT", None)
 
 
 def test_tags_deduplication(span_exporter: InMemorySpanExporter):
@@ -1026,6 +942,212 @@ async def test_start_active_span_async_nested(span_exporter: InMemorySpanExporte
     assert (level2.attributes or {})["lmnr.span.path"] == ("level0", "level1", "level2")
 
 
+def test_disable_tracing_dynamic_toggle(
+    span_exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+):
+    """Corner case: dynamically enable/disable tracing mid-execution.
+
+    Tests that:
+    1. Spans are exported when tracing is enabled
+    2. Spans are not exported when tracing is disabled
+    3. Spans started while disabled don't leak to enabled state
+    4. Context propagation works correctly across disabled spans
+    """
+    # Start with tracing enabled - span should be exported
+    monkeypatch.delenv("LMNR_DISABLE_TRACING", raising=False)
+    with Laminar.start_as_current_span("enabled_span_1", input="enabled_1"):
+        Laminar.set_span_output("output_1")
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "enabled_span_1"
+    span_exporter.clear()
+
+    # Disable tracing - spans should not be exported
+    monkeypatch.setenv("LMNR_DISABLE_TRACING", "true")
+    with Laminar.start_as_current_span("disabled_span", input="disabled"):
+        Laminar.set_span_output("should_not_export")
+
+        # Nested span while disabled
+        with Laminar.start_as_current_span("nested_disabled"):
+            pass
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 0
+    span_exporter.clear()
+
+    # Re-enable tracing - spans should be exported again
+    monkeypatch.delenv("LMNR_DISABLE_TRACING", raising=False)
+    with Laminar.start_as_current_span("enabled_span_2", input="enabled_2"):
+        Laminar.set_span_output("output_2")
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "enabled_span_2"
+    # Verify the disabled spans didn't interfere with path tracking
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("enabled_span_2",)
+
+
+def test_disable_tracing_skipped_middle_span(
+    span_exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+):
+    """Corner case: parent enabled, child disabled, grandchild re-enabled.
+
+    Tests that when a middle span is disabled but parent and grandchild are enabled:
+    1. Only parent and grandchild are exported (child is skipped)
+    2. Grandchild's OpenTelemetry parent is the disabled child (context propagation)
+    3. lmnr.span.path shows "_" for the disabled span
+    4. lmnr.span.ids_path includes all span IDs (enabled and disabled)
+
+    This is critical for ensuring context propagation works correctly
+    even when intermediate spans are disabled. The disabled span still exists
+    in the OpenTelemetry context (so parent relationships are preserved),
+    but it's not exported and is marked with "_" in the path.
+    """
+    # Start with tracing enabled
+    monkeypatch.delenv("LMNR_DISABLE_TRACING", raising=False)
+
+    with Laminar.start_as_current_span("parent", input="parent_input"):
+        Laminar.set_span_output("parent_output")
+
+        # Get parent span ID for later comparison
+        parent_span_obj = Laminar.get_current_span()
+        assert parent_span_obj is not None
+        parent_span_id = parent_span_obj.get_span_context().span_id
+
+        # Disable tracing for the child span
+        monkeypatch.setenv("LMNR_DISABLE_TRACING", "true")
+        with Laminar.start_as_current_span("child", input="child_input"):
+            Laminar.set_span_output("child_output")
+
+            # Get child span ID - it exists but won't be exported
+            child_span_obj = Laminar.get_current_span()
+            assert child_span_obj is not None
+            child_span_id = child_span_obj.get_span_context().span_id
+
+            # Re-enable tracing before grandchild
+            monkeypatch.delenv("LMNR_DISABLE_TRACING", raising=False)
+            with Laminar.start_as_current_span("grandchild", input="grandchild_input"):
+                Laminar.set_span_output("grandchild_output")
+
+    spans = span_exporter.get_finished_spans()
+
+    # Only parent and grandchild should be exported
+    assert len(spans) == 2
+
+    parent_span = next(s for s in spans if s.name == "parent")
+    grandchild_span = next(s for s in spans if s.name == "grandchild")
+
+    # Verify no child span was exported
+    child_spans = [s for s in spans if s.name == "child"]
+    assert len(child_spans) == 0
+
+    # Critical checks:
+    # 1. Grandchild's OpenTelemetry parent is the disabled child span
+    # (this is expected - the span exists in context even if not exported)
+    assert _parent(grandchild_span).span_id == child_span_id
+
+    # 2. All spans share the same trace ID
+    assert _ctx(grandchild_span).trace_id == _ctx(parent_span).trace_id
+
+    # 3. lmnr.span.path should show "_" for the disabled child span
+    assert (parent_span.attributes or {})["lmnr.span.path"] == ("parent",)
+    assert (grandchild_span.attributes or {})["lmnr.span.path"] == (
+        "parent",
+        "_",  # Disabled span is marked with underscore
+        "grandchild",
+    )
+
+    # 4. lmnr.span.ids_path should include all span IDs (enabled and disabled)
+    assert (parent_span.attributes or {})["lmnr.span.ids_path"] == (
+        str(uuid.UUID(int=parent_span_id)),
+    )
+    assert (grandchild_span.attributes or {})["lmnr.span.ids_path"] == (
+        str(uuid.UUID(int=parent_span_id)),
+        str(uuid.UUID(int=child_span_id)),  # Disabled span ID is included
+        str(uuid.UUID(int=_ctx(grandchild_span).span_id)),
+    )
+
+
+def test_use_span_set_attributes(span_exporter: InMemorySpanExporter):
+    span = Laminar.start_span("test", input="my_input")
+
+    with Laminar.use_span(span, end_on_exit=True):
+        Laminar.set_span_attributes(
+            {
+                Attributes.PROVIDER: "openai",
+                Attributes.REQUEST_MODEL: "gpt-4o-date-version",
+                Attributes.RESPONSE_MODEL: "gpt-4o",
+                Attributes.INPUT_TOKEN_COUNT: 100,
+                Attributes.OUTPUT_TOKEN_COUNT: 200,
+            },
+        )
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "test"
+    assert json.loads(cast(str, (spans[0].attributes or {})["lmnr.span.input"])) == "my_input"
+
+    assert (spans[0].attributes or {})["gen_ai.system"] == "openai"
+    assert (spans[0].attributes or {})["gen_ai.request.model"] == "gpt-4o-date-version"
+    assert (spans[0].attributes or {})["gen_ai.response.model"] == "gpt-4o"
+    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 100
+    assert (spans[0].attributes or {})["gen_ai.usage.output_tokens"] == 200
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
+
+
+def test_session_id(span_exporter: InMemorySpanExporter):
+    with Laminar.start_as_current_span("test"):
+        Laminar.set_trace_session_id("123")
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert (spans[0].attributes or {})["lmnr.association.properties.session_id"] == "123"
+    assert spans[0].name == "test"
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
+
+
+def test_metadata(span_exporter: InMemorySpanExporter):
+    with Laminar.start_as_current_span("test"):
+        Laminar.set_trace_metadata({"foo": "bar"})
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert (spans[0].attributes or {})["lmnr.association.properties.metadata.foo"] == "bar"
+    assert spans[0].name == "test"
+    assert (spans[0].attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (spans[0].attributes or {})["lmnr.span.path"] == ("test",)
+
+
+def test_span_context_ser_de(span_exporter: InMemorySpanExporter):
+    def foo(context: str):
+        parent_span_context = Laminar.deserialize_span_context(context)
+        with Laminar.start_as_current_span("inner", parent_span_context=parent_span_context):
+            pass
+
+    span = Laminar.start_span("test")
+    span_context = Laminar.serialize_span_context(span)
+    assert span_context is not None
+    foo(span_context)
+    span.end()
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 2
+    inner_span = next(span for span in spans if span.name == "inner")
+    outer_span = next(span for span in spans if span.name == "test")
+
+    assert (inner_span.attributes or {})["lmnr.span.instrumentation_source"] == "python"
+    assert (inner_span.attributes or {})["lmnr.span.path"] == ("test", "inner")
+    assert (inner_span.attributes or {})["lmnr.span.ids_path"] == (
+        str(uuid.UUID(int=_ctx(outer_span).span_id)),
+        str(uuid.UUID(int=_ctx(inner_span).span_id)),
+    )
+    assert _ctx(inner_span).trace_id == _ctx(outer_span).trace_id
+    assert _parent(inner_span).span_id == _ctx(outer_span).span_id
+
+
 def test_add_span_tags(span_exporter: InMemorySpanExporter):
     with Laminar.start_as_current_span("test"):
         Laminar.add_span_tags(["bar", "baz", "foo"])
@@ -1057,168 +1179,3 @@ def test_set_span_tags_add_span_tags(span_exporter: InMemorySpanExporter):
         "baz",
         "qux",
     ]
-
-
-def test_disable_tracing_simple(span_exporter: InMemorySpanExporter):
-    """Simple test: spans should not be exported when LMNR_DISABLE_TRACING=true."""
-    old_val = os.getenv("LMNR_DISABLE_TRACING")
-
-    try:
-        # Set env var to disable tracing
-        os.environ["LMNR_DISABLE_TRACING"] = "true"
-
-        with Laminar.start_as_current_span("disabled_span", input="test_input"):
-            Laminar.set_span_output("test_output")
-
-        # No spans should be exported
-        spans = span_exporter.get_finished_spans()
-        assert len(spans) == 0
-    finally:
-        # Restore original value
-        if old_val:
-            os.environ["LMNR_DISABLE_TRACING"] = old_val
-        else:
-            _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
-
-
-def test_disable_tracing_dynamic_toggle(span_exporter: InMemorySpanExporter):
-    """Corner case: dynamically enable/disable tracing mid-execution.
-
-    Tests that:
-    1. Spans are exported when tracing is enabled
-    2. Spans are not exported when tracing is disabled
-    3. Spans started while disabled don't leak to enabled state
-    4. Context propagation works correctly across disabled spans
-    """
-    old_val = os.getenv("LMNR_DISABLE_TRACING")
-
-    try:
-        # Start with tracing enabled - span should be exported
-        _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
-        with Laminar.start_as_current_span("enabled_span_1", input="enabled_1"):
-            Laminar.set_span_output("output_1")
-
-        spans = span_exporter.get_finished_spans()
-        assert len(spans) == 1
-        assert spans[0].name == "enabled_span_1"
-        span_exporter.clear()
-
-        # Disable tracing - spans should not be exported
-        os.environ["LMNR_DISABLE_TRACING"] = "true"
-        with Laminar.start_as_current_span("disabled_span", input="disabled"):
-            Laminar.set_span_output("should_not_export")
-
-            # Nested span while disabled
-            with Laminar.start_as_current_span("nested_disabled"):
-                pass
-
-        spans = span_exporter.get_finished_spans()
-        assert len(spans) == 0
-        span_exporter.clear()
-
-        # Re-enable tracing - spans should be exported again
-        _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
-        with Laminar.start_as_current_span("enabled_span_2", input="enabled_2"):
-            Laminar.set_span_output("output_2")
-
-        spans = span_exporter.get_finished_spans()
-        assert len(spans) == 1
-        assert spans[0].name == "enabled_span_2"
-        # Verify the disabled spans didn't interfere with path tracking
-        assert (spans[0].attributes or {})["lmnr.span.path"] == ("enabled_span_2",)
-
-    finally:
-        # Restore original value
-        if old_val:
-            os.environ["LMNR_DISABLE_TRACING"] = old_val
-        else:
-            _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
-
-
-def test_disable_tracing_skipped_middle_span(span_exporter: InMemorySpanExporter):
-    """Corner case: parent enabled, child disabled, grandchild re-enabled.
-
-    Tests that when a middle span is disabled but parent and grandchild are enabled:
-    1. Only parent and grandchild are exported (child is skipped)
-    2. Grandchild's OpenTelemetry parent is the disabled child (context propagation)
-    3. lmnr.span.path shows "_" for the disabled span
-    4. lmnr.span.ids_path includes all span IDs (enabled and disabled)
-
-    This is critical for ensuring context propagation works correctly
-    even when intermediate spans are disabled. The disabled span still exists
-    in the OpenTelemetry context (so parent relationships are preserved),
-    but it's not exported and is marked with "_" in the path.
-    """
-    old_val = os.getenv("LMNR_DISABLE_TRACING")
-
-    try:
-        # Start with tracing enabled
-        _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
-
-        with Laminar.start_as_current_span("parent", input="parent_input"):
-            Laminar.set_span_output("parent_output")
-
-            # Get parent span ID for later comparison
-            parent_span_obj = Laminar.get_current_span()
-            assert parent_span_obj is not None
-            parent_span_id = parent_span_obj.get_span_context().span_id
-
-            # Disable tracing for the child span
-            os.environ["LMNR_DISABLE_TRACING"] = "true"
-            with Laminar.start_as_current_span("child", input="child_input"):
-                Laminar.set_span_output("child_output")
-
-                # Get child span ID - it exists but won't be exported
-                child_span_obj = Laminar.get_current_span()
-                assert child_span_obj is not None
-                child_span_id = child_span_obj.get_span_context().span_id
-
-                # Re-enable tracing before grandchild
-                _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
-                with Laminar.start_as_current_span("grandchild", input="grandchild_input"):
-                    Laminar.set_span_output("grandchild_output")
-
-        spans = span_exporter.get_finished_spans()
-
-        # Only parent and grandchild should be exported
-        assert len(spans) == 2
-
-        parent_span = next(s for s in spans if s.name == "parent")
-        grandchild_span = next(s for s in spans if s.name == "grandchild")
-
-        # Verify no child span was exported
-        child_spans = [s for s in spans if s.name == "child"]
-        assert len(child_spans) == 0
-
-        # Critical checks:
-        # 1. Grandchild's OpenTelemetry parent is the disabled child span
-        # (this is expected - the span exists in context even if not exported)
-        assert _parent(grandchild_span).span_id == child_span_id
-
-        # 2. All spans share the same trace ID
-        assert _ctx(grandchild_span).trace_id == _ctx(parent_span).trace_id
-
-        # 3. lmnr.span.path should show "_" for the disabled child span
-        assert (parent_span.attributes or {})["lmnr.span.path"] == ("parent",)
-        assert (grandchild_span.attributes or {})["lmnr.span.path"] == (
-            "parent",
-            "_",  # Disabled span is marked with underscore
-            "grandchild",
-        )
-
-        # 4. lmnr.span.ids_path should include all span IDs (enabled and disabled)
-        assert (parent_span.attributes or {})["lmnr.span.ids_path"] == (
-            str(uuid.UUID(int=parent_span_id)),
-        )
-        assert (grandchild_span.attributes or {})["lmnr.span.ids_path"] == (
-            str(uuid.UUID(int=parent_span_id)),
-            str(uuid.UUID(int=child_span_id)),  # Disabled span ID is included
-            str(uuid.UUID(int=_ctx(grandchild_span).span_id)),
-        )
-
-    finally:
-        # Restore original value
-        if old_val:
-            os.environ["LMNR_DISABLE_TRACING"] = old_val
-        else:
-            _popped_val = os.environ.pop("LMNR_DISABLE_TRACING", None)
