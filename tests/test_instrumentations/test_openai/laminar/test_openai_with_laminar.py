@@ -38,38 +38,6 @@ def test_openai_completion(span_exporter: InMemorySpanExporter):
 
 
 @pytest.mark.vcr
-def test_openai_completion_in_observe(span_exporter: InMemorySpanExporter):
-    # The actual key was used during recording and the request/response was saved
-    # to the VCR cassette.
-    client = OpenAI(api_key="test-123")
-
-    @observe()
-    def foo() -> ChatCompletion:
-        return client.chat.completions.create(
-            model="gpt-4.1-nano",
-            messages=[{"role": "user", "content": "What is the capital of France?"}],
-        )
-
-    _result = foo()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 2
-    openai_span = next(span for span in spans if span.name == "openai.chat")
-    outer_span = next(span for span in spans if span.name == "foo")
-    assert openai_span.name == "openai.chat"
-    assert (openai_span.attributes or {})["gen_ai.request.model"] == "gpt-4.1-nano"
-    assert openai_span.name == "openai.chat"
-    assert (openai_span.attributes or {})["lmnr.span.path"] == (
-        "foo",
-        "openai.chat",
-    )
-
-    assert outer_span.parent is None or outer_span.parent.span_id == 0
-    assert _parent(openai_span).span_id == _ctx(outer_span).span_id
-    assert _parent(openai_span).trace_id == _ctx(outer_span).trace_id
-
-
-@pytest.mark.vcr
 def test_openai_multiple_requests_in_observe(span_exporter: InMemorySpanExporter):
     # The actual key was used during recording and the request/response was saved
     # to the VCR cassette.

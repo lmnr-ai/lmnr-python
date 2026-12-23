@@ -1,3 +1,6 @@
+from collections.abc import Callable
+
+import pytest
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import INVALID_SPAN_ID
@@ -46,164 +49,19 @@ def _assert_same_trace_and_inheritance(
         assert parent.span_id == prev_context.span_id
 
 
-def test_ctx_prop_parent_sc_child_s(span_exporter: InMemorySpanExporter):
-    with Laminar.start_as_current_span(
-        "grandparent",
-        user_id="user_id",
-        session_id="session_id",
-        span_type="EVALUATION",
-        metadata={"foo": "bar"},
-    ):
-        p_span = Laminar.start_span("parent")
-        with Laminar.use_span(p_span, end_on_exit=True):
-            c_span = Laminar.start_span("child")
-            c_span.end()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 3
-    grandparent_span = next(s for s in spans if s.name == "grandparent")
-    parent_span = next(s for s in spans if s.name == "parent")
-    child_span = next(s for s in spans if s.name == "child")
-    _assert_association_properties(
-        grandparent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        parent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        child_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_same_trace_and_inheritance([grandparent_span, parent_span, child_span])
-
-
-def test_ctx_prop_parent_sc_child_sc(span_exporter: InMemorySpanExporter):
-    with (
-        Laminar.start_as_current_span(
-            "grandparent",
-            user_id="user_id",
-            session_id="session_id",
-            span_type="EVALUATION",
-            metadata={"foo": "bar"},
-        ),
-        Laminar.start_as_current_span("parent"),
-        Laminar.start_as_current_span("child"),
-    ):
-        pass
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 3
-    grandparent_span = next(s for s in spans if s.name == "grandparent")
-    parent_span = next(s for s in spans if s.name == "parent")
-    child_span = next(s for s in spans if s.name == "child")
-    _assert_association_properties(
-        grandparent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        parent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        child_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_same_trace_and_inheritance([grandparent_span, parent_span, child_span])
-
-
-def test_ctx_prop_parent_sc_child_obs(span_exporter: InMemorySpanExporter):
-    @observe()
-    def child():
-        pass
-
-    @observe()
-    def parent():
-        child()
-
-    with Laminar.start_as_current_span(
-        "grandparent",
-        user_id="user_id",
-        session_id="session_id",
-        span_type="EVALUATION",
-        metadata={"foo": "bar"},
-    ):
-        parent()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 3
-    grandparent_span = next(s for s in spans if s.name == "grandparent")
-    parent_span = next(s for s in spans if s.name == "parent")
-    child_span = next(s for s in spans if s.name == "child")
-    _assert_association_properties(
-        grandparent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        parent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        child_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_same_trace_and_inheritance([grandparent_span, parent_span, child_span])
-
-
-def test_ctx_prop_parent_sa_child_s(span_exporter: InMemorySpanExporter):
-    g_span = Laminar.start_active_span(
-        "grandparent",
-        user_id="user_id",
-        session_id="session_id",
-        span_type="EVALUATION",
-        metadata={"foo": "bar"},
-    )
+def _children_start_span():
     p_span = Laminar.start_span("parent")
     with Laminar.use_span(p_span, end_on_exit=True):
         c_span = Laminar.start_span("child")
         c_span.end()
-    g_span.end()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 3
-    grandparent_span = next(s for s in spans if s.name == "grandparent")
-    parent_span = next(s for s in spans if s.name == "parent")
-    child_span = next(s for s in spans if s.name == "child")
-    _assert_association_properties(
-        grandparent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        parent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        child_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_same_trace_and_inheritance([grandparent_span, parent_span, child_span])
 
 
-def test_ctx_prop_parent_sa_child_sc(span_exporter: InMemorySpanExporter):
-    grandparent_span = Laminar.start_active_span(
-        "grandparent",
-        user_id="user_id",
-        session_id="session_id",
-        span_type="EVALUATION",
-        metadata={"foo": "bar"},
-    )
-
-    with (
-        Laminar.start_as_current_span("parent"),
-        Laminar.start_as_current_span("child"),
-    ):
+def _children_start_as_current_span():
+    with Laminar.start_as_current_span("parent"), Laminar.start_as_current_span("child"):
         pass
-    grandparent_span.end()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 3
-    grandparent_span = next(s for s in spans if s.name == "grandparent")
-    parent_span = next(s for s in spans if s.name == "parent")
-    child_span = next(s for s in spans if s.name == "child")
-    _assert_association_properties(
-        parent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        child_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_same_trace_and_inheritance([grandparent_span, parent_span, child_span])
 
 
-def test_ctx_prop_parent_sa_child_obs(span_exporter: InMemorySpanExporter):
+def _children_observe():
     @observe()
     def child():
         pass
@@ -212,6 +70,21 @@ def test_ctx_prop_parent_sa_child_obs(span_exporter: InMemorySpanExporter):
     def parent():
         child()
 
+    parent()
+
+
+def _parent_start_as_current_span(children: Callable[[], None]):
+    with Laminar.start_as_current_span(
+        "grandparent",
+        user_id="user_id",
+        session_id="session_id",
+        span_type="EVALUATION",
+        metadata={"foo": "bar"},
+    ):
+        children()
+
+
+def _parent_start_active_span(children: Callable[[], None]):
     g_span = Laminar.start_active_span(
         "grandparent",
         user_id="user_id",
@@ -219,27 +92,11 @@ def test_ctx_prop_parent_sa_child_obs(span_exporter: InMemorySpanExporter):
         span_type="EVALUATION",
         metadata={"foo": "bar"},
     )
-    parent()
+    children()
     g_span.end()
 
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 3
-    grandparent_span = next(s for s in spans if s.name == "grandparent")
-    parent_span = next(s for s in spans if s.name == "parent")
-    child_span = next(s for s in spans if s.name == "child")
-    _assert_association_properties(
-        grandparent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        parent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        child_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_same_trace_and_inheritance([grandparent_span, parent_span, child_span])
 
-
-def test_ctx_prop_parent_obs_child_s(span_exporter: InMemorySpanExporter):
+def _parent_observe(children: Callable[[], None]):
     @observe(
         user_id="user_id",
         session_id="session_id",
@@ -247,27 +104,35 @@ def test_ctx_prop_parent_obs_child_s(span_exporter: InMemorySpanExporter):
         metadata={"foo": "bar"},
     )
     def grandparent():
-        p_span = Laminar.start_span("parent")
-        with Laminar.use_span(p_span, end_on_exit=True):
-            c_span = Laminar.start_span("child")
-            c_span.end()
+        children()
 
     grandparent()
+
+
+@pytest.mark.parametrize(
+    "open_parent",
+    [_parent_start_as_current_span, _parent_start_active_span, _parent_observe],
+    ids=["parent_start_as_current_span", "parent_start_active_span", "parent_observe"],
+)
+@pytest.mark.parametrize(
+    "open_children",
+    [_children_start_span, _children_start_as_current_span, _children_observe],
+    ids=["child_start_span", "child_start_as_current_span", "child_observe"],
+)
+def test_ctx_prop_parent_child(
+    span_exporter: InMemorySpanExporter,
+    open_parent: Callable[[Callable[[], None]], None],
+    open_children: Callable[[], None],
+):
+    open_parent(open_children)
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 3
     grandparent_span = next(s for s in spans if s.name == "grandparent")
     parent_span = next(s for s in spans if s.name == "parent")
     child_span = next(s for s in spans if s.name == "child")
-    _assert_association_properties(
-        grandparent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        parent_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
-    _assert_association_properties(
-        child_span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION"
-    )
+    for span in (grandparent_span, parent_span, child_span):
+        _assert_association_properties(span, "user_id", "session_id", {"foo": "bar"}, "EVALUATION")
     _assert_same_trace_and_inheritance([grandparent_span, parent_span, child_span])
 
 

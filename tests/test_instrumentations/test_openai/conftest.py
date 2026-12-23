@@ -3,6 +3,7 @@
 import os
 from collections.abc import Generator
 
+import httpx2
 import pytest
 from openai import AsyncAzureOpenAI, AsyncOpenAI, AzureOpenAI, OpenAI
 from opentelemetry.sdk.trace import TracerProvider
@@ -15,18 +16,46 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.openai import (
 
 
 @pytest.fixture(autouse=True)
-def environment():
+def environment(monkeypatch: pytest.MonkeyPatch):
     if not os.getenv("OPENAI_API_KEY"):
-        os.environ["OPENAI_API_KEY"] = "test_api_key"
+        monkeypatch.setenv("OPENAI_API_KEY", "test_api_key")
     if not os.getenv("AZURE_OPENAI_API_KEY"):
-        os.environ["AZURE_OPENAI_API_KEY"] = "test_azure_api_key"
+        monkeypatch.setenv("AZURE_OPENAI_API_KEY", "test_azure_api_key")
     if not os.getenv("AZURE_OPENAI_ENDPOINT"):
-        os.environ["AZURE_OPENAI_ENDPOINT"] = "https://traceloop-stg.openai.azure.com/"
+        monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://traceloop-stg.openai.azure.com/")
 
 
 @pytest.fixture
 def openai_client():
     return OpenAI()
+
+
+def _invalid_api_key(request: httpx2.Request) -> httpx2.Response:
+    return httpx2.Response(
+        401,
+        json={
+            "error": {
+                "message": "Incorrect API key provided: invalid. You can find your API key at "
+                + "https://platform.openai.com/account/api-keys.",
+                "type": "invalid_request_error",
+                "param": None,
+                "code": "invalid_api_key",
+            }
+        },
+    )
+
+
+@pytest.fixture
+def unauthorized_openai_client():
+    """Answers every request with OpenAI's 401 (no network, no cassette)."""
+    transport = httpx2.MockTransport(_invalid_api_key)
+    return OpenAI(api_key="invalid", http_client=httpx2.Client(transport=transport))
+
+
+@pytest.fixture
+def unauthorized_async_openai_client():
+    transport = httpx2.MockTransport(_invalid_api_key)
+    return AsyncOpenAI(api_key="invalid", http_client=httpx2.AsyncClient(transport=transport))
 
 
 @pytest.fixture

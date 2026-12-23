@@ -143,11 +143,10 @@ async def test_async_parsed_refused_completion(
 def test_parsed_completion_exception(
     instrumentor: OpenAIInstrumentor,
     span_exporter: InMemorySpanExporter,
-    openai_client: OpenAI,
+    unauthorized_openai_client: OpenAI,
 ):
-    openai_client.api_key = "invalid"
     with pytest.raises(AuthenticationError):
-        _ = openai_client.chat.completions.parse(
+        _ = unauthorized_openai_client.chat.completions.parse(
             model="gpt-4o",
             messages=[{"role": "user", "content": "Tell me a joke about opentelemetry"}],
             response_format=StructuredAnswer,
@@ -185,11 +184,10 @@ def test_parsed_completion_exception(
 async def test_async_parsed_completion_exception(
     instrumentor: OpenAIInstrumentor,
     span_exporter: InMemorySpanExporter,
-    async_openai_client: AsyncOpenAI,
+    unauthorized_async_openai_client: AsyncOpenAI,
 ):
-    async_openai_client.api_key = "invalid"
     with pytest.raises(AuthenticationError):
-        _ = await async_openai_client.chat.completions.parse(
+        _ = await unauthorized_async_openai_client.chat.completions.parse(
             model="gpt-4o",
             messages=[{"role": "user", "content": "Tell me a joke about opentelemetry"}],
             response_format=StructuredAnswer,

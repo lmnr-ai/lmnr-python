@@ -6,8 +6,6 @@ See lmnr.opentelemetry_lib.opentelemetry.instrumentation.opentelemetry
 for more details.
 """
 
-import asyncio
-import time
 import uuid
 
 import pytest
@@ -29,20 +27,15 @@ class MyBrokenSpanContext(SpanContext):
 
 
 def test_broken_span(span_exporter: InMemorySpanExporter):
-    if not Laminar.is_initialized():
-        Laminar.initialize(project_api_key="test", disable_batch=True)
-
     with Laminar.start_as_current_span("outer"):
         trace_id = trace.get_current_span().get_span_context().trace_id
         span = NonRecordingSpan(MyBrokenSpanContext(trace_id, SPAN_ID, False))
-        ctx = trace.set_span_in_context(span, context.get_current())
-        ctx_token = context.attach(ctx)
-
-        with Laminar.start_as_current_span("inner"):
-            pass
-
-    span.end()
-    time.sleep(0.5)
+        ctx_token = context.attach(trace.set_span_in_context(span, context.get_current()))
+        try:
+            with Laminar.start_as_current_span("inner"):
+                pass
+        finally:
+            context.detach(ctx_token)
 
     spans = span_exporter.get_finished_spans()
     assert len(spans) == 2
@@ -60,8 +53,6 @@ def test_broken_span(span_exporter: InMemorySpanExporter):
 
     assert inner_ctx.trace_id == outer_ctx.trace_id
 
-    context.detach(ctx_token)
-
 
 def test_broken_span_observe(span_exporter: InMemorySpanExporter):
     @observe()
@@ -72,14 +63,13 @@ def test_broken_span_observe(span_exporter: InMemorySpanExporter):
     def outer():
         trace_id = trace.get_current_span().get_span_context().trace_id
         span = NonRecordingSpan(MyBrokenSpanContext(trace_id, SPAN_ID, False))
-        ctx = trace.set_span_in_context(span, context.get_current())
-        _token = context.attach(ctx)
-
-        result = test()
-        return result
+        token = context.attach(trace.set_span_in_context(span, context.get_current()))
+        try:
+            return test()
+        finally:
+            context.detach(token)
 
     result = outer()
-    time.sleep(0.5)
     assert result == 1
 
     spans = span_exporter.get_finished_spans()
@@ -124,14 +114,13 @@ async def test_broken_span_observe_async(span_exporter: InMemorySpanExporter):
     async def outer():
         trace_id = trace.get_current_span().get_span_context().trace_id
         span = NonRecordingSpan(MyBrokenSpanContext(trace_id, SPAN_ID, False))
-        ctx = trace.set_span_in_context(span, context.get_current())
-        _token = context.attach(ctx)
-
-        result = await test()
-        return result
+        token = context.attach(trace.set_span_in_context(span, context.get_current()))
+        try:
+            return await test()
+        finally:
+            context.detach(token)
 
     result = await outer()
-    await asyncio.sleep(0.5)
     assert result == 1
 
     spans = span_exporter.get_finished_spans()

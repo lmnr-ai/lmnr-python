@@ -5,7 +5,6 @@ These are low-level unit tests that directly test the processor's force_reinit b
 specifically for Lambda-like environments where BatchSpanProcessor needs proper shutdown.
 """
 
-import time
 from collections.abc import Generator
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
@@ -157,14 +156,9 @@ def test_force_reinit_with_batch_processor_exports_pending_spans(mock_otlp_expor
     span = tracer.start_span("test_span_1")
     span.end()
 
-    # At this point, the span is in the batch queue but not exported yet
-    time.sleep(0.1)  # Give it a moment
-
-    # Force reinit should flush and export the span
+    # The span is in the batch queue. force_reinit shuts the old processor
+    # down, which exports it and joins the daemon thread before returning.
     _success = processor.force_reinit()
-
-    # Allow time for the export (shutdown waits for the daemon thread)
-    time.sleep(0.2)
 
     # Verify the span was exported
     assert len(mock_otlp_exporter) >= 1, (
@@ -200,7 +194,6 @@ def test_force_reinit_multiple_times(mock_otlp_exporter: MagicMock):
         span.end()
 
         _success = processor.force_reinit()
-        time.sleep(0.2)
 
     # All spans should have been exported
     exported_names: list[str] = [

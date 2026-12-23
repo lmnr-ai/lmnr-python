@@ -855,17 +855,6 @@ async def _as_awaitable(value: Any) -> Any:
     return value
 
 
-def test_thread_id_is_conversation_id(span_exporter: InMemorySpanExporter):
-    graph = _build_graph()
-    _ = graph.invoke(  # pyright: ignore[reportUnknownMemberType]
-        {"messages": [HumanMessage(content="hi")]},
-        config={"configurable": {"thread_id": "thread-1"}},
-    )
-
-    workflow_span = _span(span_exporter.get_finished_spans(), "LangGraph.workflow")
-    assert _attrs(workflow_span)["gen_ai.conversation.id"] == "thread-1"
-
-
 SESSION_KEY = "lmnr.association.properties.session_id"
 
 
@@ -883,6 +872,7 @@ def test_thread_id_is_the_session(span_exporter: InMemorySpanExporter):
     assert len(spans) == 6
     assert len({cast(Any, span.context).trace_id for span in spans}) == 2
     assert {_attrs(span).get(SESSION_KEY) for span in spans} == {"thread-1"}
+    assert _attrs(_span(spans, "LangGraph.workflow"))["gen_ai.conversation.id"] == "thread-1"
 
 
 @pytest.mark.parametrize("key", ["session_id", "thread_id", "conversation_id"])
@@ -1387,3 +1377,14 @@ def test_agent_loop_with_tools(span_exporter: InMemorySpanExporter):
             ancestor = by_id[ancestor.parent.span_id]
         assert ancestor is root
     assert context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY) is None
+
+
+def test_thread_id_is_conversation_id(span_exporter: InMemorySpanExporter):
+    graph = _build_graph()
+    _ = graph.invoke(  # pyright: ignore[reportUnknownMemberType]
+        {"messages": [HumanMessage(content="hi")]},
+        config={"configurable": {"thread_id": "thread-1"}},
+    )
+
+    workflow_span = _span(span_exporter.get_finished_spans(), "LangGraph.workflow")
+    assert _attrs(workflow_span)["gen_ai.conversation.id"] == "thread-1"

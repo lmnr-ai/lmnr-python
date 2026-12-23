@@ -5,21 +5,6 @@ from opentelemetry.trace import StatusCode
 from lmnr import Laminar, observe
 
 
-def test_simple_event(span_exporter: InMemorySpanExporter):
-    @observe()
-    def observed_foo():
-        Laminar.event("test_event")
-
-    observed_foo()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "observed_foo"
-    events = spans[0].events
-    assert len(events) == 1
-    assert events[0].name == "test_event"
-
-
 def test_event_outside_span_creates_span(span_exporter: InMemorySpanExporter):
     def foo():
         Laminar.event("test_event")
@@ -32,22 +17,6 @@ def test_event_outside_span_creates_span(span_exporter: InMemorySpanExporter):
     events = spans[0].events
     assert len(events) == 1
     assert events[0].name == "test_event"
-
-
-def test_event_with_attributes(span_exporter: InMemorySpanExporter):
-    @observe()
-    def observed_foo():
-        Laminar.event("test_event", attributes={"key": "value"})
-
-    observed_foo()
-
-    spans = span_exporter.get_finished_spans()
-    assert len(spans) == 1
-    assert spans[0].name == "observed_foo"
-    events = spans[0].events
-    assert len(events) == 1
-    assert events[0].name == "test_event"
-    assert events[0].attributes == {"key": "value"}
 
 
 def test_event_with_attributes_and_session_id(span_exporter: InMemorySpanExporter):
@@ -225,3 +194,34 @@ def test_exception_with_attributes_and_session_id(
     assert attributes.get("exception.stacktrace") is not None
     assert attributes.get("lmnr.event.session_id") == "test_session_id"
     assert attributes.get("lmnr.event.user_id") == "test_user_id"
+
+
+def test_simple_event(span_exporter: InMemorySpanExporter):
+    @observe()
+    def observed_foo():
+        Laminar.event("test_event")
+
+    observed_foo()
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "observed_foo"
+    events = spans[0].events
+    assert len(events) == 1
+    assert events[0].name == "test_event"
+
+
+def test_event_with_attributes(span_exporter: InMemorySpanExporter):
+    @observe()
+    def observed_foo():
+        Laminar.event("test_event", attributes={"key": "value"})
+
+    observed_foo()
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "observed_foo"
+    events = spans[0].events
+    assert len(events) == 1
+    assert events[0].name == "test_event"
+    assert events[0].attributes == {"key": "value"}

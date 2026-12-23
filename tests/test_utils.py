@@ -7,10 +7,10 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime
-from typing import Any, ClassVar, cast, overload
+from typing import Any, cast, overload
 
 import pytest
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 from typing_extensions import TypeVar, override
 
 from lmnr.sdk.utils import format_id, is_otel_attribute_value_type, json_dumps
@@ -40,14 +40,6 @@ class PydanticModelWithCustomMethods(BaseModel):
     @override
     def json(self, **kwargs: Any):
         return f'{{"json_name": "{self.name}_json"}}'
-
-
-class ComplexPydanticModel(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(validate_by_name=True)
-    id: int
-    user: SimplePydanticModel
-    tags: list[str]
-    settings: dict[str, Any]
 
 
 # Test dataclasses
@@ -197,54 +189,186 @@ def test_is_otel_attribute_value_type():
     assert not is_otel_attribute_value_type(("a", 1, True))
 
 
-def test_json_dumps_basic():
-    """Test basic serialization"""
-    result = json_dumps({"a": 1, "b": "test"})
-    parsed = json.loads(result)
-    assert parsed == {"a": 1, "b": "test"}
-
-    result = json_dumps({"a": 1, "b": "test", "c": [1, 2, 3]})
-    parsed = json.loads(result)
-    assert parsed == {"a": 1, "b": "test", "c": [1, 2, 3]}
+class ModelWithOptional(BaseModel):
+    name: str
+    optional_value: int | None = None
+    optional_string: str | None = None
 
 
-def test_json_dumps_sequence_types():
-    """Test different sequence types"""
-    # Lists
-    result = json_dumps([1, 2, 3])
-    parsed = json.loads(result)
-    assert parsed == [1, 2, 3]
-
-    # Tuples
-    result = json_dumps((1, 2, 3))
-    parsed = json.loads(result)
-    assert parsed == [1, 2, 3]  # Tuples become lists in JSON
-
-    # Sets (order may vary, so check content)
-    result = json_dumps({1, 2, 3})
-    parsed = json.loads(result)
-    assert set(parsed) == {1, 2, 3}
-
-    # Nested sequences
-    result = json_dumps({"list": [1, 2], "tuple": (3, 4)})
-    parsed = json.loads(result)
-    assert parsed == {"list": [1, 2], "tuple": [3, 4]}
+class EdgeCaseModel(BaseModel):
+    text: str
+    number: int
+    date_val: date
+    datetime_val: datetime
+    uuid_val: uuid.UUID
+    empty_list: list[str] = []
+    empty_dict: dict[str, Any] = {}
 
 
-def test_json_dumps_dataclass():
-    """Test dataclass serialization"""
-    simple = SimpleDataClass(name="test", value=42)
-    result = json_dumps(cast(Any, simple))
-    parsed = json.loads(result)
-    assert parsed == {"name": "test", "value": 42}
+class GoodCustomObject:
+    def __init__(self, name: str):
+        self.name: str = name
 
-    # Nested dataclass
-    nested = NestedDataClass(simple=simple, items=["a", "b"])
-    result = json_dumps(cast(Any, nested))
-    parsed = json.loads(result)
-    assert parsed["simple"]["name"] == "test"
-    assert parsed["simple"]["value"] == 42
-    assert parsed["items"] == ["a", "b"]
+    @override
+    def __str__(self):
+        return f"GoodCustomObject({self.name})"
+
+
+def _matches(parsed: Any, expected: Any) -> bool:
+    """`parsed == expected`, except a `set` in `expected` matches a JSON list in any order."""
+    if isinstance(expected, set):
+        return isinstance(parsed, list) and set(cast(list[Any], parsed)) == expected
+    if isinstance(expected, dict):
+        expected_dict = cast(dict[str, Any], expected)
+        return (
+            isinstance(parsed, dict)
+            and parsed.keys() == expected_dict.keys()
+            and all(_matches(parsed[k], v) for k, v in expected_dict.items())
+        )
+    if isinstance(expected, list):
+        expected_list = cast(list[Any], expected)
+        return (
+            isinstance(parsed, list)
+            and len(cast(list[Any], parsed)) == len(expected_list)
+            and all(_matches(p, e) for p, e in zip(cast(list[Any], parsed), expected_list))
+        )
+    return type(parsed) is type(expected) and parsed == expected
+
+
+_SIMPLE_MODEL = SimplePydanticModel(name="pydantic", value=1)
+_SIMPLE_DATACLASS = SimpleDataClass(name="dataclass", value=2)
+_EDGE_UUID = uuid.UUID("0b7e8d0c-4d1f-4a62-9a5e-3b8f2c1d6e7a")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param({"a": 1, "b": "test"}, {"a": 1, "b": "test"}, id="dict"),
+        pytest.param(
+            {"a": 1, "b": "test", "c": [1, 2, 3]},
+            {"a": 1, "b": "test", "c": [1, 2, 3]},
+            id="dict_with_list",
+        ),
+        pytest.param([1, 2, 3], [1, 2, 3], id="list"),
+        pytest.param((1, 2, 3), [1, 2, 3], id="tuple"),
+        pytest.param({1, 2, 3}, {1, 2, 3}, id="set"),
+        pytest.param(
+            {"list": [1, 2], "tuple": (3, 4)}, {"list": [1, 2], "tuple": [3, 4]}, id="nested"
+        ),
+        pytest.param(None, None, id="none"),
+        pytest.param({"key": None}, {"key": None}, id="none_value"),
+        pytest.param(
+            SimpleDataClass(name="test", value=42), {"name": "test", "value": 42}, id="dataclass"
+        ),
+        pytest.param(
+            NestedDataClass(simple=SimpleDataClass(name="test", value=42), items=["a", "b"]),
+            {"simple": {"name": "test", "value": 42}, "items": ["a", "b"]},
+            id="nested_dataclass",
+        ),
+        pytest.param(
+            SimplePydanticModel(name="test", value=42),
+            {"name": "test", "value": 42, "active": True},
+            id="pydantic",
+        ),
+        pytest.param(
+            NestedPydanticModel(
+                simple=SimplePydanticModel(name="nested", value=100),
+                items=["a", "b", "c"],
+                metadata={"key": "value", "count": 3},
+            ),
+            {
+                "simple": {"name": "nested", "value": 100, "active": True},
+                "items": ["a", "b", "c"],
+                "metadata": {"key": "value", "count": 3},
+            },
+            id="nested_pydantic",
+        ),
+        # model_dump wins over the model's own to_json / json methods
+        pytest.param(
+            PydanticModelWithCustomMethods(name="test"),
+            {"name": "test"},
+            id="pydantic_with_custom_methods",
+        ),
+        pytest.param(
+            {
+                "pydantic": _SIMPLE_MODEL,
+                "dataclass": _SIMPLE_DATACLASS,
+                "list": [1, 2, 3],
+                "tuple": (4, 5, 6),
+                "set": {7, 8, 9},
+                "nested": {"inner_pydantic": _SIMPLE_MODEL, "inner_dataclass": _SIMPLE_DATACLASS},
+            },
+            {
+                "pydantic": {"name": "pydantic", "value": 1, "active": True},
+                "dataclass": {"name": "dataclass", "value": 2},
+                "list": [1, 2, 3],
+                "tuple": [4, 5, 6],
+                "set": {7, 8, 9},
+                "nested": {
+                    "inner_pydantic": {"name": "pydantic", "value": 1, "active": True},
+                    "inner_dataclass": {"name": "dataclass", "value": 2},
+                },
+            },
+            id="mixed_pydantic_and_dataclass",
+        ),
+        pytest.param(
+            [
+                SimplePydanticModel(name="first", value=1),
+                SimplePydanticModel(name="second", value=2, active=False),
+                SimplePydanticModel(name="third", value=3),
+            ],
+            [
+                {"name": "first", "value": 1, "active": True},
+                {"name": "second", "value": 2, "active": False},
+                {"name": "third", "value": 3, "active": True},
+            ],
+            id="pydantic_list",
+        ),
+        pytest.param(
+            ModelWithOptional(name="test"),
+            {"name": "test", "optional_value": None, "optional_string": None},
+            id="pydantic_with_none_values",
+        ),
+        pytest.param(
+            EdgeCaseModel(
+                text="test",
+                number=42,
+                date_val=date(2024, 1, 15),
+                datetime_val=datetime(2024, 1, 15, 10, 30, 45, tzinfo=UTC),
+                uuid_val=_EDGE_UUID,
+            ),
+            {
+                "text": "test",
+                "number": 42,
+                "date_val": "2024-01-15",
+                "datetime_val": "2024-01-15T10:30:45Z",
+                "uuid_val": str(_EDGE_UUID),
+                "empty_list": [],
+                "empty_dict": {},
+            },
+            id="pydantic_edge_cases",
+        ),
+        # an unknown object with a working __str__ serializes as that string
+        pytest.param(GoodCustomObject("test"), "GoodCustomObject(test)", id="str_fallback"),
+    ],
+)
+def test_json_dumps_values(value: Any, expected: Any):
+    assert _matches(json.loads(json_dumps(value)), expected)
+
+
+@pytest.mark.parametrize(
+    ("obj", "expected"),
+    [
+        # When serialization completely fails, json_dumps returns "{}"
+        pytest.param(FailingStr("test"), "{}", id="failing_str"),
+        # __str__ is the fallback when __repr__ fails
+        pytest.param(FailingRepr("test"), '"FailingRepr with name: test"', id="failing_repr"),
+        pytest.param(FailingBoth("test"), "{}", id="failing_both"),
+        pytest.param(ComplexFailingObject(42), "{}", id="complex_failing_object"),
+    ],
+)
+def test_json_dumps_failing_objects(obj: object, expected: str):
+    assert json_dumps(cast(Any, obj)) == expected
 
 
 def test_json_dumps_circular_reference():
@@ -258,31 +382,6 @@ def test_json_dumps_circular_reference():
     result = json_dumps(cast(Any, obj1))
     assert isinstance(result, str)
     # Should fallback to string representation or handle gracefully
-
-
-def test_json_dumps_mixed_nested_types():
-    """Test complex nested structures with different types"""
-    dataclass_obj = SimpleDataClass(name="dataclass", value=2)
-
-    complex_data = {
-        "list": [1, 2, 3],
-        "tuple": (4, 5, 6),
-        "set": {7, 8, 9},
-        "nested_dict": {"inner_list": [10, 11, 12], "inner_tuple": (13, 14, 15)},
-        "dataclass": dataclass_obj,
-    }
-
-    result = json_dumps(complex_data)
-    parsed = json.loads(result)
-
-    # Verify structure
-    assert parsed["list"] == [1, 2, 3]
-    assert parsed["tuple"] == [4, 5, 6]
-    assert set(parsed["set"]) == {7, 8, 9}
-    assert parsed["nested_dict"]["inner_list"] == [10, 11, 12]
-    assert parsed["nested_dict"]["inner_tuple"] == [13, 14, 15]
-    assert parsed["dataclass"]["name"] == "dataclass"
-    assert parsed["dataclass"]["value"] == 2
 
 
 def test_json_dumps_unsupported_types():
@@ -322,307 +421,6 @@ def test_json_dumps_generators_and_iterators():
     assert isinstance(parsed, str)  # Should fallback to string, not consume the iterator
 
 
-def test_json_dumps_deeply_nested():
-    """Test deeply nested structures"""
-    nested = {"level1": {"level2": {"level3": {"level4": {"value": "deep"}}}}}
-    result = json_dumps(nested)
-    parsed = json.loads(result)
-    assert parsed["level1"]["level2"]["level3"]["level4"]["value"] == "deep"
-
-
-def test_json_dumps_empty_containers():
-    """Test empty containers"""
-    result = json_dumps([])
-    parsed = json.loads(result)
-    assert parsed == []
-
-    result = json_dumps({})
-    parsed = json.loads(result)
-    assert parsed == {}
-
-    result = json_dumps(())
-    parsed = json.loads(result)
-    assert parsed == []  # Tuples become lists in JSON
-
-    result = json_dumps(set())
-    parsed = json.loads(result)
-    assert parsed == []  # Sets become lists in JSON
-
-
-def test_json_dumps_none_values():
-    """Test None values"""
-    result = json_dumps(None)
-    parsed = json.loads(result)
-    assert parsed is None
-
-    result = json_dumps({"key": None})
-    parsed = json.loads(result)
-    assert parsed == {"key": None}
-
-
-# Original test updated to use parsed comparison
-def test_original_json_dumps():
-    result = json_dumps({"a": 1, "b": "test"})
-    parsed = json.loads(result)
-    assert parsed == {"a": 1, "b": "test"}
-
-    result = json_dumps({"a": 1, "b": "test", "c": [1, 2, 3]})
-    parsed = json.loads(result)
-    assert parsed == {"a": 1, "b": "test", "c": [1, 2, 3]}
-
-    result = json_dumps({"a": 1, "b": "test", "c": [1, 2, 3]})
-    parsed = json.loads(result)
-    assert parsed == {"a": 1, "b": "test", "c": [1, 2, 3]}
-
-
-def test_json_dumps_simple_pydantic():
-    """Test basic pydantic model serialization"""
-    model = SimplePydanticModel(name="test", value=42)
-    result = json_dumps(model)
-
-    # Check the parsed structure instead of exact bytes
-    parsed = json.loads(result)
-    expected = {"name": "test", "value": 42, "active": True}
-    assert parsed == expected
-
-
-def test_json_dumps_pydantic_with_defaults():
-    """Test pydantic model with default values"""
-    model = SimplePydanticModel(name="test", value=42, active=False)
-    result = json_dumps(model)
-
-    parsed = json.loads(result)
-    assert parsed["name"] == "test"
-    assert parsed["value"] == 42
-    assert parsed["active"] is False
-
-
-def test_json_dumps_nested_pydantic():
-    """Test nested pydantic models"""
-    simple = SimplePydanticModel(name="nested", value=100)
-    model = NestedPydanticModel(
-        simple=simple, items=["a", "b", "c"], metadata={"key": "value", "count": 3}
-    )
-    result = json_dumps(model)
-
-    parsed = json.loads(result)
-    assert parsed["simple"]["name"] == "nested"
-    assert parsed["simple"]["value"] == 100
-    assert parsed["simple"]["active"] is True
-    assert parsed["items"] == ["a", "b", "c"]
-    assert parsed["metadata"]["key"] == "value"
-    assert parsed["metadata"]["count"] == 3
-
-
-def test_json_dumps_complex_pydantic():
-    """Test complex pydantic model with various data types"""
-    user = SimplePydanticModel(name="alice", value=30)
-    model = ComplexPydanticModel(
-        id=123,
-        user=user,
-        tags=["admin", "user", "active"],
-        settings={
-            "theme": "dark",
-            "notifications": True,
-            "limits": {"max_uploads": 10, "timeout": 30.5},
-        },
-    )
-    result = json_dumps(model)
-
-    parsed = json.loads(result)
-    assert parsed["id"] == 123
-    assert parsed["user"]["name"] == "alice"
-    assert parsed["user"]["value"] == 30
-    assert parsed["tags"] == ["admin", "user", "active"]
-    assert parsed["settings"]["theme"] == "dark"
-    assert parsed["settings"]["notifications"] is True
-    assert parsed["settings"]["limits"]["max_uploads"] == 10
-    assert parsed["settings"]["limits"]["timeout"] == 30.5
-
-
-def test_json_dumps_pydantic_with_custom_methods():
-    """Test pydantic model with custom to_json/json methods"""
-    model = PydanticModelWithCustomMethods(name="test")
-    result = json_dumps(model)
-
-    parsed = json.loads(result)
-    assert parsed["name"] == "test"
-
-
-def test_json_dumps_mixed_pydantic_and_dataclass():
-    """Test mix of pydantic models, dataclasses, and other types"""
-    pydantic_model = SimplePydanticModel(name="pydantic", value=1)
-    dataclass_obj = SimpleDataClass(name="dataclass", value=2)
-
-    mixed_data = {
-        "pydantic": pydantic_model,
-        "dataclass": dataclass_obj,
-        "list": [1, 2, 3],
-        "tuple": (4, 5, 6),
-        "set": {7, 8, 9},
-        "nested": {"inner_pydantic": pydantic_model, "inner_dataclass": dataclass_obj},
-    }
-
-    result = json_dumps(mixed_data)
-    parsed = json.loads(result)
-
-    # Check pydantic serialization
-    assert parsed["pydantic"]["name"] == "pydantic"
-    assert parsed["pydantic"]["value"] == 1
-    assert parsed["pydantic"]["active"] is True
-
-    # Check dataclass serialization
-    assert parsed["dataclass"]["name"] == "dataclass"
-    assert parsed["dataclass"]["value"] == 2
-
-    # Check other types
-    assert parsed["list"] == [1, 2, 3]
-    assert parsed["tuple"] == [4, 5, 6]  # tuple becomes list in JSON
-    assert set(parsed["set"]) == {7, 8, 9}  # set becomes list, order may vary
-
-    # Check nested structures
-    assert parsed["nested"]["inner_pydantic"]["name"] == "pydantic"
-    assert parsed["nested"]["inner_dataclass"]["name"] == "dataclass"
-
-
-def test_json_dumps_pydantic_list():
-    """Test list of pydantic models"""
-    models = [
-        SimplePydanticModel(name="first", value=1),
-        SimplePydanticModel(name="second", value=2, active=False),
-        SimplePydanticModel(name="third", value=3),
-    ]
-
-    result = json_dumps(models)
-    parsed = json.loads(result)
-
-    assert len(parsed) == 3
-    assert parsed[0]["name"] == "first"
-    assert parsed[0]["value"] == 1
-    assert parsed[0]["active"] is True
-
-    assert parsed[1]["name"] == "second"
-    assert parsed[1]["value"] == 2
-    assert parsed[1]["active"] is False
-
-    assert parsed[2]["name"] == "third"
-    assert parsed[2]["value"] == 3
-    assert parsed[2]["active"] is True
-
-
-def test_json_dumps_deeply_nested_pydantic():
-    """Test deeply nested pydantic structures"""
-    level3 = SimplePydanticModel(name="level3", value=3)
-    level2 = NestedPydanticModel(simple=level3, items=["c", "d"])
-    level1 = ComplexPydanticModel(
-        id=1,
-        user=level3,
-        tags=["nested"],
-        settings={"nested_model": level2.model_dump()},  # Manually serialize for deep nesting
-    )
-
-    result = json_dumps(level1)
-    parsed = json.loads(result)
-
-    assert parsed["id"] == 1
-    assert parsed["user"]["name"] == "level3"
-    assert parsed["tags"] == ["nested"]
-    assert parsed["settings"]["nested_model"]["simple"]["name"] == "level3"
-    assert parsed["settings"]["nested_model"]["items"] == ["c", "d"]
-
-
-def test_json_dumps_pydantic_with_none_values():
-    """Test pydantic model with None values"""
-
-    class ModelWithOptional(BaseModel):
-        name: str
-        optional_value: int | None = None
-        optional_string: str | None = None
-
-    model = ModelWithOptional(name="test")
-    result = json_dumps(model)
-    parsed = json.loads(result)
-
-    assert parsed["name"] == "test"
-    assert parsed["optional_value"] is None
-    assert parsed["optional_string"] is None
-
-
-def test_json_dumps_pydantic_edge_cases():
-    """Test pydantic models with edge cases"""
-
-    class EdgeCaseModel(BaseModel):
-        text: str
-        number: int
-        date_val: date
-        datetime_val: datetime
-        uuid_val: uuid.UUID
-        empty_list: list[str] = []
-        empty_dict: dict[str, Any] = {}
-
-    test_uuid = uuid.uuid4()
-    test_date = date(2024, 1, 15)
-    test_datetime = datetime(2024, 1, 15, 10, 30, 45, tzinfo=UTC)
-
-    model = EdgeCaseModel(
-        text="test",
-        number=42,
-        date_val=test_date,
-        datetime_val=test_datetime,
-        uuid_val=test_uuid,
-    )
-
-    result = json_dumps(model)
-    parsed = json.loads(result)
-
-    assert parsed["text"] == "test"
-    assert parsed["number"] == 42
-    # Dates should be serialized as strings
-    assert parsed["date_val"] == "2024-01-15"
-    assert parsed["datetime_val"] == "2024-01-15T10:30:45Z"
-    assert parsed["uuid_val"] == str(test_uuid)
-    assert parsed["empty_list"] == []
-    assert parsed["empty_dict"] == {}
-
-
-def test_json_dumps_failing_str():
-    """Test object that fails in __str__ but works in __repr__"""
-    obj = FailingStr("test")
-    result = json_dumps(cast(Any, obj))
-
-    # When serialization completely fails, json_dumps returns "{}"
-    assert result == "{}"
-
-
-def test_json_dumps_failing_repr():
-    """Test object that fails in __repr__ but works in __str__"""
-    obj = FailingRepr("test")
-    result = json_dumps(cast(Any, obj))
-
-    # Should succeed using __str__ method as fallback
-    parsed = json.loads(result)
-    assert isinstance(parsed, str)
-    assert "FailingRepr with name: test" in parsed
-
-
-def test_json_dumps_failing_both():
-    """Test object that fails in both __str__ and __repr__"""
-    obj = FailingBoth("test")
-    result = json_dumps(cast(Any, obj))
-
-    # When serialization completely fails, json_dumps returns "{}"
-    assert result == "{}"
-
-
-def test_json_dumps_complex_failing_object():
-    """Test complex object that fails in string conversion"""
-    obj = ComplexFailingObject(42)
-    result = json_dumps(cast(Any, obj))
-
-    # When serialization completely fails, json_dumps returns "{}"
-    assert result == "{}"
-
-
 def test_json_dumps_failing_objects_in_nested_structures():
     """Test failing objects within nested data structures"""
     failing_str = FailingStr("nested")
@@ -646,205 +444,61 @@ def test_json_dumps_failing_objects_in_nested_structures():
     }
 
 
-def test_json_dumps_fallback_hierarchy():
-    """Test the complete fallback hierarchy"""
-    # Test with different types of objects to verify fallback behavior
-
-    # These should fail completely and return "{}"
-    failing_cases = [
-        FailingStr("test1"),  # __str__ fails, __repr__ works but encoder might not use it
-        FailingBoth("test3"),  # Both __str__ and __repr__ fail
-        ComplexFailingObject(99),  # Both __str__ and __repr__ fail
-    ]
-
-    for obj in failing_cases:
-        result = json_dumps(cast(Any, obj))
-        # Should produce the fallback empty JSON object
-        assert result == "{}"
-
-    # This should succeed using __str__ method
-    succeeding_case = FailingRepr("test2")  # __repr__ fails but __str__ works
-    result = json_dumps(cast(Any, succeeding_case))
-    parsed = json.loads(result)
-    assert isinstance(parsed, str)
-    assert "FailingRepr with name: test2" in parsed
+_INVALID_ID_TYPE = "Invalid ID type"
 
 
-def test_json_dumps_working_objects_with_embedded_failing():
-    """Test that working objects serialize correctly even when some fail"""
-    # Create a structure with mostly working objects
-    simple_dc = SimpleDataClass(name="working", value=100)
-
-    # Test with only working objects first
-    working_data = {"dataclass": simple_dc, "normal_list": [1, 2, 3], "string": "test"}
-
-    result = json_dumps(working_data)
-    parsed = json.loads(result)
-
-    # Should work normally
-    assert parsed["dataclass"]["name"] == "working"
-    assert parsed["dataclass"]["value"] == 100
-    assert parsed["normal_list"] == [1, 2, 3]
-    assert parsed["string"] == "test"
-
-
-def test_json_dumps_mixed_failing_and_working():
-    """Test mix of working and failing objects"""
-    simple_dc = SimpleDataClass(name="working", value=100)
-    failing_obj = FailingBoth("mixed_test")
-
-    # Any failing object in the structure causes the entire serialization to fail
-    mixed_data = {
-        "dataclass": simple_dc,
-        "failing": failing_obj,
-        "normal_list": [1, 2, 3],
-    }
-
-    result = json_dumps(mixed_data)
-    # Should return the fallback empty object
-    assert json.loads(result) == {
-        "dataclass": {"name": "working", "value": 100},
-        "failing": {},
-        "normal_list": [1, 2, 3],
-    }
-
-
-def test_json_dumps_encoder_fallback_success():
-    """Test cases where the encoder fallback succeeds"""
-
-    # Test with a custom object that has a good __str__ method
-    class GoodCustomObject:
-        def __init__(self, name: str):
-            self.name: str = name
-
-        @override
-        def __str__(self):
-            return f"GoodCustomObject({self.name})"
-
-    obj = GoodCustomObject("test")
-    result = json_dumps(cast(Any, obj))
-    parsed = json.loads(result)
-
-    # Should successfully serialize to a string
-    assert isinstance(parsed, str)
-    assert "GoodCustomObject(test)" == parsed
-
-
-def test_format_id_with_uuid():
-    """Test format_id with UUID objects."""
-    test_uuid = uuid.UUID("12345678-1234-5678-9abc-123456789abc")
-    result = format_id(test_uuid)
-    assert result == "12345678-1234-5678-9abc-123456789abc"
-    assert isinstance(result, str)
-
-
-def test_format_id_with_int():
-    """Test format_id with integer values."""
-    # Test with a valid integer that can be converted to UUID
-    test_int = 123456789012345678901234567890123456
-    result = format_id(test_int)
-
-    # Verify it's a valid UUID string
-    _resulting_id = uuid.UUID(result)
-    assert isinstance(result, str)
-
-    # Test with zero
-    result_zero = format_id(0)
-    assert result_zero == "00000000-0000-0000-0000-000000000000"
-
-
-def test_format_id_with_valid_uuid_string():
-    """Test format_id with valid UUID strings."""
-    test_uuid_str = "12345678-1234-5678-9abc-123456789abc"
-    result = format_id(test_uuid_str)
-    assert result == test_uuid_str
-
-    # Test with uppercase UUID string
-    test_uuid_upper = "12345678-1234-5678-9ABC-123456789ABC"
-    result_upper = format_id(test_uuid_upper)
-    assert result_upper == test_uuid_upper
-
-
-def test_format_id_with_uuid_string_no_hyphens():
-    """Test format_id with UUID string without hyphens."""
-    test_uuid_no_hyphens = "123456781234567890ab123456789abc"
-    result = format_id(test_uuid_no_hyphens)
-    assert result == test_uuid_no_hyphens
-
-
-def test_format_id_with_invalid_string():
-    """Test format_id with invalid string values."""
-    with pytest.raises(ValueError):
-        _formatted = format_id("not-a-valid-uuid")
-
-    with pytest.raises(ValueError):
-        _formatted = format_id("12345")  # Too short
-
-    with pytest.raises(ValueError):
-        _formatted = format_id("invalid-uuid-string-format")
-
-    # String that's too long for UUID
-    with pytest.raises(ValueError):
-        _formatted = format_id("12345678901234567890123456789012345678901234567890")
-
-    # String with invalid characters for UUID
-    with pytest.raises(ValueError):
-        _formatted = format_id("gggggggg-1234-5678-9abc-123456789abc")
-
-    # Decimal number as string (no longer supported)
-    with pytest.raises(ValueError):
-        _formatted = format_id("123456789012345678901234567890123456")
-
-
-def test_format_id_with_invalid_types():
-    """Test format_id with invalid input types."""
-    with pytest.raises(TypeError, match="Invalid ID type"):
-        _formatted = format_id(None)
-
-    with pytest.raises(TypeError, match="Invalid ID type"):
-        _formatted = format_id([])
-
-    with pytest.raises(TypeError, match="Invalid ID type"):
-        _formatted = format_id({})
-
-    with pytest.raises(TypeError, match="Invalid ID type"):
-        _formatted = format_id(1.5)
-
-
-def test_format_id_consistency():
-    """Test that format_id is consistent with round-trip conversions."""
-    # Test UUID -> string -> UUID consistency
-    original_uuid = uuid.UUID("12345678-1234-5678-9abc-123456789abc")
-    formatted = format_id(original_uuid)
-    parsed_back = uuid.UUID(formatted)
-    assert original_uuid == parsed_back
-
-    # Test int -> UUID -> string -> UUID consistency
-    original_int = 123456789012345678901234567890123456
-    formatted_from_int = format_id(original_int)
-    parsed_uuid = uuid.UUID(formatted_from_int)
-    assert parsed_uuid.int == original_int
-
-
-def test_format_id_clear_behavior():
-    """Test that format_id has clear, predictable behavior for each input type."""
-    # UUID objects -> string representation
-    test_uuid = uuid.uuid4()
-    assert format_id(test_uuid) == str(test_uuid)
-
-    # Integers -> UUID from integer -> string
-    test_int = 42
-    result = format_id(test_int)
-    expected = str(uuid.UUID(int=test_int))
-    assert result == expected
-
-    # Valid UUID strings -> returned as-is (after validation)
-    valid_uuid_str = "12345678-1234-5678-9abc-123456789abc"
-    assert format_id(valid_uuid_str) == valid_uuid_str
-
-    # Invalid strings -> ValueError (no guessing)
-    with pytest.raises(ValueError):
-        _formatted = format_id("not a uuid at all")
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(
+            uuid.UUID("12345678-1234-5678-9abc-123456789abc"),
+            "12345678-1234-5678-9abc-123456789abc",
+            id="uuid",
+        ),
+        # The UUID whose 128-bit value is the int
+        pytest.param(
+            123456789012345678901234567890123456,
+            str(uuid.UUID(int=123456789012345678901234567890123456)),
+            id="int",
+        ),
+        pytest.param(0, "00000000-0000-0000-0000-000000000000", id="zero"),
+        pytest.param(
+            "12345678-1234-5678-9abc-123456789abc",
+            "12345678-1234-5678-9abc-123456789abc",
+            id="uuid_string",
+        ),
+        pytest.param(
+            "12345678-1234-5678-9ABC-123456789ABC",
+            "12345678-1234-5678-9ABC-123456789ABC",
+            id="uppercase_uuid_string",
+        ),
+        pytest.param(
+            "123456781234567890ab123456789abc",
+            "123456781234567890ab123456789abc",
+            id="uuid_string_no_hyphens",
+        ),
+        pytest.param("not-a-valid-uuid", ValueError, id="invalid_string"),
+        pytest.param("12345", ValueError, id="too_short"),
+        pytest.param("invalid-uuid-string-format", ValueError, id="invalid_format"),
+        pytest.param(
+            "12345678901234567890123456789012345678901234567890", ValueError, id="too_long"
+        ),
+        pytest.param("gggggggg-1234-5678-9abc-123456789abc", ValueError, id="invalid_chars"),
+        # Decimal number as string (no longer supported)
+        pytest.param("123456789012345678901234567890123456", ValueError, id="decimal_string"),
+        pytest.param(None, TypeError, id="none"),
+        pytest.param([], TypeError, id="list"),
+        pytest.param({}, TypeError, id="dict"),
+        pytest.param(1.5, TypeError, id="float"),
+    ],
+)
+def test_format_id(value: Any, expected: str | type[Exception]):
+    if isinstance(expected, str):
+        assert format_id(value) == expected
+        return
+    match = _INVALID_ID_TYPE if expected is TypeError else None
+    with pytest.raises(expected, match=match):
+        _formatted = format_id(value)
 
 
 def test_json_dumps_bytes_use_standard_base64():
@@ -1086,3 +740,113 @@ def test_unwrap_container_is_the_single_source_of_truth_for_containers():
         out = json_dumps({"keep": "me", "c": wrap({(0, 1): "x"})})
         assert '"keep":"me"' in out.replace(", ", ",")
         assert "(0, 1)" in out
+
+
+def test_json_dumps_mixed_nested_types():
+    """Test complex nested structures with different types"""
+    dataclass_obj = SimpleDataClass(name="dataclass", value=2)
+
+    complex_data = {
+        "list": [1, 2, 3],
+        "tuple": (4, 5, 6),
+        "set": {7, 8, 9},
+        "nested_dict": {"inner_list": [10, 11, 12], "inner_tuple": (13, 14, 15)},
+        "dataclass": dataclass_obj,
+    }
+
+    result = json_dumps(complex_data)
+    parsed = json.loads(result)
+
+    # Verify structure
+    assert parsed["list"] == [1, 2, 3]
+    assert parsed["tuple"] == [4, 5, 6]
+    assert set(parsed["set"]) == {7, 8, 9}
+    assert parsed["nested_dict"]["inner_list"] == [10, 11, 12]
+    assert parsed["nested_dict"]["inner_tuple"] == [13, 14, 15]
+    assert parsed["dataclass"]["name"] == "dataclass"
+    assert parsed["dataclass"]["value"] == 2
+
+
+def test_json_dumps_empty_containers():
+    """Test empty containers"""
+    result = json_dumps([])
+    parsed = json.loads(result)
+    assert parsed == []
+
+    result = json_dumps({})
+    parsed = json.loads(result)
+    assert parsed == {}
+
+    result = json_dumps(())
+    parsed = json.loads(result)
+    assert parsed == []  # Tuples become lists in JSON
+
+    result = json_dumps(set())
+    parsed = json.loads(result)
+    assert parsed == []  # Sets become lists in JSON
+
+
+def test_json_dumps_fallback_hierarchy():
+    """Test the complete fallback hierarchy"""
+    # Test with different types of objects to verify fallback behavior
+
+    # These should fail completely and return "{}"
+    failing_cases = [
+        FailingStr("test1"),  # __str__ fails, __repr__ works but encoder might not use it
+        FailingBoth("test3"),  # Both __str__ and __repr__ fail
+        ComplexFailingObject(99),  # Both __str__ and __repr__ fail
+    ]
+
+    for obj in failing_cases:
+        result = json_dumps(cast(Any, obj))
+        # Should produce the fallback empty JSON object
+        assert result == "{}"
+
+    # This should succeed using __str__ method
+    succeeding_case = FailingRepr("test2")  # __repr__ fails but __str__ works
+    result = json_dumps(cast(Any, succeeding_case))
+    parsed = json.loads(result)
+    assert isinstance(parsed, str)
+    assert "FailingRepr with name: test2" in parsed
+
+
+def test_json_dumps_mixed_failing_and_working():
+    """Test mix of working and failing objects"""
+    simple_dc = SimpleDataClass(name="working", value=100)
+    failing_obj = FailingBoth("mixed_test")
+
+    # Any failing object in the structure causes the entire serialization to fail
+    mixed_data = {
+        "dataclass": simple_dc,
+        "failing": failing_obj,
+        "normal_list": [1, 2, 3],
+    }
+
+    result = json_dumps(mixed_data)
+    # Should return the fallback empty object
+    assert json.loads(result) == {
+        "dataclass": {"name": "working", "value": 100},
+        "failing": {},
+        "normal_list": [1, 2, 3],
+    }
+
+
+def test_format_id_clear_behavior():
+    """Test that format_id has clear, predictable behavior for each input type."""
+    # UUID objects -> string representation
+    test_uuid = uuid.uuid4()
+    assert format_id(test_uuid) == str(test_uuid)
+
+    # Integers -> UUID from integer -> string
+    test_int = 42
+    result = format_id(test_int)
+    expected = str(uuid.UUID(int=test_int))
+    assert result == expected
+
+    # Valid UUID strings -> returned as-is (after validation)
+    valid_uuid_str = "12345678-1234-5678-9abc-123456789abc"
+    assert format_id(valid_uuid_str) == valid_uuid_str
+
+    # Invalid strings -> ValueError (no guessing)
+    with pytest.raises(ValueError):
+        _formatted = format_id("not a uuid at all")

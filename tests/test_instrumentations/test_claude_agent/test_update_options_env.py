@@ -33,19 +33,6 @@ def clean_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
 
 
-def test_basic_proxy_setup(clean_env: dict[str, str]):
-    """Test basic proxy setup without foundry."""
-    options = MockOptions()
-    proxy_url = "http://127.0.0.1:45667"
-    target_url = "https://api.anthropic.com"
-
-    update_options_env_for_proxy(options, proxy_url, target_url)
-
-    assert options.env["ANTHROPIC_BASE_URL"] == proxy_url
-    # ANTHROPIC_ORIGINAL_BASE_URL is now set to tell proxy where to forward
-    assert options.env["ANTHROPIC_ORIGINAL_BASE_URL"] == target_url
-
-
 def test_preserves_existing_env_keys(clean_env: dict[str, str]):
     """Test that existing keys in options.env are preserved."""
     options = MockOptions({"SOME_CUSTOM_KEY": "custom_value"})
@@ -269,50 +256,6 @@ def test_foundry_base_url_and_resource_are_mutually_exclusive(
     assert options.env[FOUNDRY_BASE_URL_ENV] == proxy_url
     # Should remove FOUNDRY_RESOURCE (mutually exclusive)
     assert FOUNDRY_RESOURCE_ENV not in options.env
-
-
-def test_http_proxy_removed_from_options_env(clean_env: dict[str, str]):
-    """Test that HTTP_PROXY is removed from options.env."""
-    options = MockOptions(
-        {
-            "HTTP_PROXY": "http://corporate-proxy.example.com:8080",
-            "OTHER_VAR": "keep_me",
-        }
-    )
-    proxy_url = "http://127.0.0.1:45667"
-    target_url = "https://api.anthropic.com"
-
-    update_options_env_for_proxy(options, proxy_url, target_url)
-
-    # HTTP_PROXY should be removed
-    assert "HTTP_PROXY" not in options.env
-    # Other vars should be preserved
-    assert options.env["OTHER_VAR"] == "keep_me"
-    # Proxy config should be set
-    assert options.env["ANTHROPIC_BASE_URL"] == proxy_url
-    assert options.env["ANTHROPIC_ORIGINAL_BASE_URL"] == target_url
-
-
-def test_https_proxy_removed_from_options_env(clean_env: dict[str, str]):
-    """Test that HTTPS_PROXY is removed from options.env."""
-    options = MockOptions(
-        {
-            "HTTPS_PROXY": "https://corporate-proxy.example.com:8443",
-            "OTHER_VAR": "keep_me",
-        }
-    )
-    proxy_url = "http://127.0.0.1:45667"
-    target_url = "https://api.anthropic.com"
-
-    update_options_env_for_proxy(options, proxy_url, target_url)
-
-    # HTTPS_PROXY should be removed
-    assert "HTTPS_PROXY" not in options.env
-    # Other vars should be preserved
-    assert options.env["OTHER_VAR"] == "keep_me"
-    # Proxy config should be set
-    assert options.env["ANTHROPIC_BASE_URL"] == proxy_url
-    assert options.env["ANTHROPIC_ORIGINAL_BASE_URL"] == target_url
 
 
 def test_both_proxy_vars_removed_from_options_env(clean_env: dict[str, str]):

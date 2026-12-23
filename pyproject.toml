@@ -83,14 +83,15 @@ dev = [
   "patchright==1.58.2",
   "playwright==1.58.0",
   "pydantic-ai-slim==2.55.0",
-  "pytest==9.0.3",
-  "pytest-asyncio==1.3.0",
-  "pytest-recording==0.13.4",
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "pytest-recording==0.15.0",
   "pytest-sugar==1.1.1",
   "ruff==0.17.1",
   "skyvern==1.0.48",
   "temporalio==1.31.0",
   "typesafe-sdk==0.7.0",
+  # TODO(vcrpy 10): on bump, drop the `TODO(vcrpy 10)` workarounds in tests/ (tests/AGENTS.md).
   "vcrpy==9.4.2",
 ]
 

@@ -91,10 +91,19 @@ def loaded_modules(eval_path: Path | str) -> list[str]:
     """Every loaded module file under the evals root, relative to it (POSIX),
     `eval.py` included: the code a runner runs besides `lmnr`."""
     root = evals_root(eval_path)
+    # A cheap string check first: resolving every module's file (thousands in
+    # a process that imported Harbor and provider SDKs) costs a few hundred ms.
+    # The root as given and as resolved (e.g. macOS's /var -> /private/var).
+    prefixes = tuple(
+        {
+            os.path.join(os.path.abspath(Path(eval_path).parent.parent.parent), ""),
+            os.path.join(str(root), ""),
+        }
+    )
     found: set[str] = set()
     for module in list(sys.modules.values()):
         file = getattr(module, "__file__", None)
-        if not isinstance(file, str):
+        if not isinstance(file, str) or not os.path.abspath(file).startswith(prefixes):
             continue
         path = Path(file).resolve()
         if not path.is_relative_to(root):
