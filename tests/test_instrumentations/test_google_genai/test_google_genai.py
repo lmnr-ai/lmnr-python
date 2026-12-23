@@ -1176,6 +1176,53 @@ def test_google_genai_cache_read_tokens_streaming(span_exporter: InMemorySpanExp
     )
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+def test_google_genai_tool_use_prompt_tokens(span_exporter: InMemorySpanExporter, streaming: bool):
+    """Tool results fed back to the model (code execution, URL context) are input
+    tokens, reported apart from `prompt_token_count`."""
+
+    def response_body(usage: dict[str, int]) -> dict[str, object]:
+        return {
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "5117"}]}}],
+            "usageMetadata": usage,
+        }
+
+    first_usage = {"promptTokenCount": 20, "totalTokenCount": 20}
+    last_usage = {
+        "promptTokenCount": 20,
+        "toolUsePromptTokenCount": 420,
+        "candidatesTokenCount": 30,
+        "totalTokenCount": 470,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if not streaming:
+            return httpx.Response(200, json=response_body(last_usage))
+        events = "".join(
+            f"data: {json.dumps(response_body(usage))}\n\n"
+            # repeated on purpose: the count is reported, not a per-chunk delta
+            for usage in (first_usage, last_usage, last_usage)
+        )
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=events)
+
+    client = Client(
+        api_key="test_key",
+        http_options=types.HttpOptions(
+            httpx_client=httpx.Client(transport=httpx.MockTransport(handler))
+        ),
+    )
+    model = "gemini-2.5-flash-lite"
+    contents = "Sum the first 50 primes."
+    if streaming:
+        list(client.models.generate_content_stream(model=model, contents=contents))
+    else:
+        client.models.generate_content(model=model, contents=contents)
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert (spans[0].attributes or {})["gen_ai.usage.input_tokens"] == 440
+
+
 def _image(data: bytes) -> types.Part:
     return types.Part(inline_data=types.Blob(mime_type="image/png", data=data))
 
