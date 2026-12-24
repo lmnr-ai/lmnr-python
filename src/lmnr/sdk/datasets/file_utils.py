@@ -1,4 +1,5 @@
 import csv
+import os
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,36 @@ def _collect_files(paths: list[Path], recursive: bool = False) -> list[Path]:
     collects all supported files within it (recursively if specified).
     """
     collected_files: list[Path] = []
+    ancestors: set[Path] = set()
+
+    def walk(path: Path) -> None:
+        identity = path.resolve()
+        if identity in ancestors:
+            return
+        ancestors.add(identity)
+        try:
+            # Close the directory handle before recursing, as Path.iterdir() does.
+            with os.scandir(path) as entries:
+                items = list(entries)
+            for entry in items:
+                item = Path(entry.path)
+                try:
+                    is_file = entry.is_file()
+                except OSError:
+                    # Match pathlib's platform-specific handling of broken links.
+                    is_file = item.is_file()
+                if is_file and _is_supported_file(item):
+                    collected_files.append(item)
+                else:
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        is_dir = item.is_dir()
+                    if is_dir:
+                        walk(item)
+        finally:
+            # Other branches and explicitly supplied aliases remain independent.
+            ancestors.remove(identity)
 
     for path in paths:
         if path.is_file():
@@ -30,12 +61,12 @@ def _collect_files(paths: list[Path], recursive: bool = False) -> list[Path]:
             else:
                 LOG.warning(f"Skipping unsupported file type: {path}")
         elif path.is_dir():
-            for item in path.iterdir():
-                if item.is_file() and _is_supported_file(item):
-                    collected_files.append(item)
-                elif recursive and item.is_dir():
-                    # Recursively collect files from subdirectories
-                    collected_files.extend(_collect_files([item], recursive=True))
+            if recursive:
+                walk(path)
+            else:
+                for item in path.iterdir():
+                    if item.is_file() and _is_supported_file(item):
+                        collected_files.append(item)
         else:
             LOG.warning(f"Path does not exist or is not accessible: {path}")
 
