@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import os
 from pathlib import Path
 
 import pytest
@@ -103,3 +104,43 @@ def test_recursive_file_order_matches_directory_iteration(tmp_path: Path) -> Non
         expected.extend(item.iterdir() if item.is_dir() else [item])
     assert _collect_files([tmp_path], recursive=True) == expected
     assert _collect_files(list(reversed(expected)), recursive=True) == list(reversed(expected))
+
+
+def test_cycle_with_different_resolved_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child = tmp_path / "child"
+    child.mkdir()
+    data = tmp_path / "sample.json"
+    _ = data.write_text('{"value": 1}', encoding="utf-8")
+    directory_symlink(child / "back", tmp_path)
+    original_resolve = Path.resolve
+
+    def resolve_with_different_spelling(path: Path, *args: object, **kwargs: object) -> Path:
+        resolved = original_resolve(path)
+        if path.name == "back":
+            return resolved / "simulated-alternate-spelling"
+        return resolved
+
+    monkeypatch.setattr(Path, "resolve", resolve_with_different_spelling)
+    assert load_from_paths([tmp_path], recursive=True) == [{"value": 1}]
+
+
+def test_unavailable_directory_identity_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child = tmp_path / "child"
+    child.mkdir()
+    original_stat = Path.stat
+
+    def stat_without_inode(path: Path, *args: object, **kwargs: object) -> os.stat_result:
+        result = original_stat(path)
+        if path == child:
+            values = list(result)
+            values[1] = 0
+            return os.stat_result(values)
+        return result
+
+    monkeypatch.setattr(Path, "stat", stat_without_inode)
+    with pytest.raises(OSError, match="directory identity"):
+        _ = _collect_files([tmp_path], recursive=True)

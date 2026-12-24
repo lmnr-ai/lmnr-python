@@ -23,10 +23,13 @@ def _collect_files(paths: list[Path], recursive: bool = False) -> list[Path]:
     collects all supported files within it (recursively if specified).
     """
     collected_files: list[Path] = []
-    ancestors: set[Path] = set()
+    ancestors: set[tuple[int, int]] = set()
 
     def walk(path: Path) -> None:
-        identity = path.resolve()
+        info = path.stat()
+        if not info.st_ino:
+            raise OSError(f"Cannot determine directory identity: {path}")
+        identity = (info.st_dev, info.st_ino)
         if identity in ancestors:
             return
         ancestors.add(identity)
