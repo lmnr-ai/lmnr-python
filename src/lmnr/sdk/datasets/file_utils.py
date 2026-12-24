@@ -53,7 +53,8 @@ def _read_file(file: Path) -> list[dict[str, Any]]:
     elif file.suffix == ".csv":
         return [dict(row) for row in csv.DictReader(file.read_text().splitlines())]
     elif file.suffix == ".jsonl":
-        return [orjson.loads(line) for line in file.read_text().splitlines() if line.strip()]
+        # str.splitlines also splits on U+2028 and U+0085, which are valid inside JSON strings
+        return [orjson.loads(line) for line in file.read_bytes().split(b"\n") if line.strip()]
     else:
         raise ValueError(f"Unsupported file type: {file.suffix}")
 
