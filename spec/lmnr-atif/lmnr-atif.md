@@ -1,6 +1,6 @@
 # lmnr-atif: Laminar's extension to ATIF
 
-- **Spec version:** 0.1.1
+- **Spec version:** 0.1.2
 - **Base format:** [ATIF](https://github.com/harbor-framework/harbor/blob/main/rfcs/0001-trajectory-format.md) v1.7 or later. Writers emit `ATIF-v1.8`.
 - **Machine-readable schema:** [`lmnr-atif.schema.json`](./lmnr-atif.schema.json)
 - **Examples / conformance fixtures:** [`fixtures/`](./fixtures)
@@ -156,6 +156,7 @@ All fields are OPTIONAL unless marked REQUIRED.
 |---|---|---|
 | `source_span_id` | `LmnrId` | The first LLM span whose input contained this message |
 | `role` | string | The message's original role, when ATIF can't express it. E.g. OpenAI's `"developer"` role is written as a `system` step with `step.extra.lmnr.role: "developer"` |
+| `turn_id` | string | This step starts a turn, and this is the turn's id (§6.9). Root trajectory only |
 
 ### 4.5 `tool_call.extra.lmnr`
 
@@ -371,6 +372,26 @@ ATIF has no place for spans that are neither LLM calls nor tool calls
 when present) and each `step.extra.lmnr.span_id` link back to the full trace,
 where those spans still are.
 
+### 6.9 Turns
+
+A long conversation, such as a coding agent's session, can be written as one
+trajectory and still be read as one trace per turn. A turn starts at a `user` or
+`system` step with `step.extra.lmnr.turn_id` and ends before the next such step.
+Steps before the first one belong to the first turn. A trajectory without any
+`step.extra.lmnr.turn_id` has no turns.
+
+- Turns only group steps. They change nothing about the system prompt (§6.3) or
+  a call's input (§6.4), which still includes the turns before it.
+- A reader that turns the file into traces writes one trace per turn, all in the
+  session `trajectory.session_id`. It identifies a turn by
+  `trajectory.trajectory_id` and its `step.extra.lmnr.turn_id`, so that a file
+  that has grown adds only its new turns.
+- A writer that marks turns MUST set `trajectory.trajectory_id`, and MUST keep
+  both ids the same each time it writes the same conversation. A
+  `step.extra.lmnr.turn_id` MUST NOT repeat in a trajectory.
+- Readers may store a turn once and never change it, so a writer SHOULD leave out
+  a last turn that is still running.
+
 ## 7. Reader rules
 
 - A missing or incompatible `trajectory.extra.lmnr.spec_version` means plain ATIF (§2).
@@ -400,6 +421,10 @@ spans of a run, and the exact trajectory a writer must produce from them. Its
 README defines the span input format.
 
 ## Changelog
+
+### 0.1.2
+
+- `step.extra.lmnr.turn_id` (§4.4) and turns (§6.9).
 
 ### 0.1.1
 

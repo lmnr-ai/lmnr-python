@@ -408,3 +408,13 @@ def test_spec_doc_field_tables_match_schema():
         for cell in re.findall(r"^\| ([^|]+) \|", section, flags=re.MULTILINE):
             documented.update(re.findall(r"`([a-z_]+)`", cell))
         assert documented == set(defs[name]["properties"]), heading
+
+
+def test_turns_do_not_cut_the_input_of_a_call():
+    """A turn groups steps; its calls still read the turns before it (§6.9)."""
+    doc = _load("turns.json")
+    ext = TrajectoryExtension.read(doc)
+    starts = [step["step_id"] for step in doc["steps"] if reader.fields(step, ext).get("turn_id")]
+    assert starts == [1, 4]
+    messages = reader.input_messages(doc["steps"], 4, ext)
+    assert [m["role"] for m in messages] == ["user", "assistant", "tool", "assistant", "user"]

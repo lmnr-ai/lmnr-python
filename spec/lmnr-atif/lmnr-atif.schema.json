@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:lmnr-atif:0.1.1",
+  "$id": "urn:lmnr-atif:0.1.2",
   "title": "lmnr-atif 0.1.0",
   "description": "Laminar's extension to ATIF (see lmnr-atif.md). Constrains only the extra.lmnr objects and the ATIF structure needed to reach them; ATIF itself is validated by Harbor's validator. Strict on purpose: it checks what a 0.1.0 writer emits. Readers must not use it to reject files (unknown keys are ignored when reading).",
   "$ref": "#/$defs/rootTrajectory",
@@ -149,7 +149,8 @@
       "type": "object",
       "properties": {
         "source_span_id": { "$ref": "#/$defs/lmnrId" },
-        "role": { "type": "string" }
+        "role": { "type": "string" },
+        "turn_id": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
     },
