@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import (
     AsyncGenerator,
     Awaitable,
@@ -435,6 +436,9 @@ async def _awrap(
             )
         else:
             response = await wrapped(*args, **kwargs)
+    except asyncio.CancelledError:
+        span.end()
+        raise
     except Exception as e:
         record_span_error(span, e)
         raise

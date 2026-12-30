@@ -1,5 +1,6 @@
 """OpenTelemetry Google Generative AI API instrumentation"""
 
+import asyncio
 import json
 from collections import defaultdict
 from collections.abc import (
@@ -549,6 +550,9 @@ async def _awrap(
 
             span.end()
             return response
+    except asyncio.CancelledError:
+        span.end()
+        raise
     except Exception as e:
         attributes = get_event_attributes_from_context()
         span.set_attribute(ERROR_TYPE, e.__class__.__name__)
