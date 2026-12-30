@@ -1,14 +1,19 @@
+import asyncio
 import json
 from collections.abc import Mapping
 
 import httpx2
 import pytest
 from openai import APIError, AsyncOpenAI, OpenAI
+from opentelemetry import trace
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.openai import (
     OpenAIInstrumentor,
+)
+from lmnr.opentelemetry_lib.opentelemetry.instrumentation.openai.shared.completion_wrappers import (
+    CompletionStream,
 )
 
 ERROR = {"error": {"message": "stream failed", "type": "server_error"}}
@@ -197,3 +202,104 @@ async def test_async_completion_stream_early_close_ends_span(
     await stream.close()
 
     _assert_completion_span(span_exporter, "Hel")
+
+
+def test_completion_stream_context_exit_exception_records_error(
+    instrumentor: OpenAIInstrumentor, span_exporter: InMemorySpanExporter
+):
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        _client(_completion_ok_handler).completions.create(
+            model="gpt-3.5-turbo-instruct", prompt="hi", stream=True
+        ) as stream,
+    ):
+        next(iter(stream))
+        raise RuntimeError("boom")
+
+    spans = span_exporter.get_finished_spans()
+    assert [s.name for s in spans] == ["openai.completion"]
+    assert spans[0].status.status_code == StatusCode.ERROR
+    assert (spans[0].attributes or {})["error.type"] == "RuntimeError"
+
+
+@pytest.mark.asyncio
+async def test_async_completion_stream_cancelled_records_error(
+    instrumentor: OpenAIInstrumentor, span_exporter: InMemorySpanExporter
+):
+    async def _gen():
+        yield {
+            "id": "cmpl-1",
+            "model": "gpt-3.5-turbo-instruct",
+            "choices": [{"index": 0, "text": "Hel"}],
+        }
+        raise asyncio.CancelledError()
+
+    tracer = trace.get_tracer(__name__)
+    span = tracer.start_span("openai.completion")
+    stream = CompletionStream(span, _gen())
+
+    with pytest.raises(asyncio.CancelledError):
+        async with stream:
+            async for _ in stream:
+                pass
+
+    spans = span_exporter.get_finished_spans()
+    assert [s.name for s in spans] == ["openai.completion"]
+    assert spans[0].status.status_code == StatusCode.ERROR
+    assert (spans[0].attributes or {})["error.type"] == "CancelledError"
+
+
+def test_completion_stream_sync_generator_close_and_exit(
+    instrumentor: OpenAIInstrumentor, span_exporter: InMemorySpanExporter
+):
+    closed = False
+
+    def _gen():
+        nonlocal closed
+        try:
+            yield {
+                "id": "cmpl-1",
+                "model": "gpt-3.5-turbo-instruct",
+                "choices": [{"index": 0, "text": "Hel"}],
+            }
+        finally:
+            closed = True
+
+    tracer = trace.get_tracer(__name__)
+    span = tracer.start_span("openai.completion")
+    with CompletionStream(span, _gen()) as stream:
+        next(iter(stream))
+
+    assert closed
+    spans = span_exporter.get_finished_spans()
+    assert [s.name for s in spans] == ["openai.completion"]
+    assert spans[0].status.status_code == StatusCode.OK
+
+
+@pytest.mark.asyncio
+async def test_completion_stream_async_generator_close_and_aexit(
+    instrumentor: OpenAIInstrumentor, span_exporter: InMemorySpanExporter
+):
+    closed = False
+
+    async def _gen():
+        nonlocal closed
+        try:
+            yield {
+                "id": "cmpl-1",
+                "model": "gpt-3.5-turbo-instruct",
+                "choices": [{"index": 0, "text": "Hel"}],
+            }
+        finally:
+            closed = True
+
+    tracer = trace.get_tracer(__name__)
+    span = tracer.start_span("openai.completion")
+    stream = CompletionStream(span, _gen())
+    await anext(aiter(stream))
+    await stream.close()
+
+    assert closed
+    spans = span_exporter.get_finished_spans()
+    assert [s.name for s in spans] == ["openai.completion"]
+    assert spans[0].status.status_code == StatusCode.OK

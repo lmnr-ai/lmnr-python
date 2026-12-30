@@ -238,7 +238,7 @@ class CompletionStream(_CompletionStreamBase):
         except StopIteration:
             self._finish()
             raise
-        except Exception as e:
+        except BaseException as e:
             self._fail(e)
             raise
         _ = _accumulate_streaming_response(self._self_response, item)
@@ -250,7 +250,7 @@ class CompletionStream(_CompletionStreamBase):
         except StopAsyncIteration:
             self._finish()
             raise
-        except Exception as e:
+        except BaseException as e:
             self._fail(e)
             raise
         _ = _accumulate_streaming_response(self._self_response, item)
@@ -265,8 +265,15 @@ class CompletionStream(_CompletionStreamBase):
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> bool | None:
-        self._finish()
-        return self.__wrapped__.__exit__(exc_type, exc_val, exc_tb)
+        if exc_val is not None:
+            self._fail(exc_val)
+        else:
+            self._finish()
+        if hasattr(self.__wrapped__, "__exit__"):
+            return self.__wrapped__.__exit__(exc_type, exc_val, exc_tb)
+        if hasattr(self.__wrapped__, "close"):
+            self.__wrapped__.close()
+        return None
 
     async def __aenter__(self) -> Self:
         return self
@@ -277,13 +284,23 @@ class CompletionStream(_CompletionStreamBase):
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        self._finish()
-        await self.__wrapped__.__aexit__(exc_type, exc_val, exc_tb)
+        if exc_val is not None:
+            self._fail(exc_val)
+        else:
+            self._finish()
+        if hasattr(self.__wrapped__, "__aexit__"):
+            await self.__wrapped__.__aexit__(exc_type, exc_val, exc_tb)
+        elif hasattr(self.__wrapped__, "aclose"):
+            await self.__wrapped__.aclose()
 
     def close(self) -> Any:
         # `AsyncStream.close` is a coroutine function: hand its coroutine back
         self._finish()
-        return self.__wrapped__.close()
+        if hasattr(self.__wrapped__, "close"):
+            return self.__wrapped__.close()
+        if hasattr(self.__wrapped__, "aclose"):
+            return self.__wrapped__.aclose()
+        return None
 
     @dont_throw
     def _fail(self, error: BaseException):
