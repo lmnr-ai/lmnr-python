@@ -13,7 +13,7 @@ from typing_extensions import TypeVar
 from lmnr import Laminar
 from lmnr.sdk.datasets import LaminarDataset
 from lmnr.sdk.evaluations import evaluate
-from lmnr.sdk.evaluations.evaluation import _TaskIdResolver
+from lmnr.sdk.evaluations.evaluation import Evaluation, _TaskIdResolver
 from lmnr.sdk.evaluations.models import EvaluationResultDatapoint, EvaluationRunResult
 from lmnr.sdk.types import Datapoint, Dataset
 
@@ -601,6 +601,25 @@ def test_evaluate_rejects_invalid_trials(bad: Any):
             trials=bad,
             project_api_key="test",
         )
+
+
+@pytest.mark.parametrize("bad", [0, -1, 1.5, True, "2"])
+def test_evaluation_rejects_invalid_concurrency_limit(bad: Any):
+    # Reject invalid worker counts before creating a client or initializing tracing.
+    with (
+        patch("lmnr.sdk.evaluations.evaluation.AsyncLaminarClient") as mock_client,
+        patch("lmnr.sdk.evaluations.evaluation.L.initialize") as mock_initialize,
+    ):
+        with pytest.raises(ValueError, match="concurrency_limit"):
+            _result = Evaluation(
+                data=[{"data": "a"}],
+                executor=lambda d, _t=None: d,
+                evaluators={"one": lambda output, target: 1},
+                concurrency_limit=bad,
+                project_api_key="test",
+            )
+        mock_client.assert_not_called()
+        mock_initialize.assert_not_called()
 
 
 @pytest.mark.asyncio
