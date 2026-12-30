@@ -123,6 +123,10 @@ def process_stream_chunk(
         cached_content_token_count = usage_dict.get("cached_content_token_count")
         if cached_content_token_count is not None:
             aggregated_usage_metadata["cached_content_token_count"] = cached_content_token_count
+        # same for tool-use prompt tokens, which show up once the tool has run
+        tool_use_prompt_token_count = usage_dict.get("tool_use_prompt_token_count")
+        if tool_use_prompt_token_count is not None:
+            aggregated_usage_metadata["tool_use_prompt_token_count"] = tool_use_prompt_token_count
     return ProcessChunkResult(
         role=role,
         model_version=model_version,

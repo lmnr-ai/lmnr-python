@@ -186,10 +186,19 @@ def _set_response_attributes(span: Span, response: types.GenerateContentResponse
             if candidates_token_count is not None or thoughts_token_count is not None
             else None
         )
+        # results of built-in tools (code execution, URL context) are fed back
+        # to the model as input, but counted apart from prompt_token_count
+        prompt_token_count = usage_dict.get("prompt_token_count")
+        tool_use_prompt_token_count = usage_dict.get("tool_use_prompt_token_count")
+        input_token_count = (
+            (prompt_token_count or 0) + (tool_use_prompt_token_count or 0)
+            if prompt_token_count is not None or tool_use_prompt_token_count is not None
+            else None
+        )
         set_span_attribute(
             span,
             gen_ai_attributes.GEN_AI_USAGE_INPUT_TOKENS,
-            usage_dict.get("prompt_token_count"),
+            input_token_count,
         )
         set_span_attribute(
             span,
