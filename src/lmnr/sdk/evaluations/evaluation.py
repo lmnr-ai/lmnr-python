@@ -167,7 +167,7 @@ class Evaluation:
             concurrency_limit (int, optional): The concurrency limit for\
                 evaluation. This many data points will be evaluated in parallel\
                 with a pool of workers.
-                Defaults to DEFAULT_BATCH_SIZE.
+                Must be an integer >= 1. Defaults to DEFAULT_BATCH_SIZE.
             project_api_key (str | None, optional): The project API key.\
                 If not provided, LMNR_PROJECT_API_KEY environment variable is\
                 used.
@@ -203,6 +203,14 @@ class Evaluation:
 
         if not evaluators:
             raise ValueError("No evaluators provided")
+        if (
+            isinstance(concurrency_limit, bool)
+            or not isinstance(concurrency_limit, int)
+            or concurrency_limit < 1
+        ):
+            raise ValueError(
+                f"concurrency_limit must be an integer >= 1, got {concurrency_limit!r}"
+            )
         if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
             raise ValueError(f"trials must be an integer >= 1, got {trials!r}")
 

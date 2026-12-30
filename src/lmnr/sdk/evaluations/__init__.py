@@ -72,7 +72,7 @@ def evaluate(
             Defaults to None
         metadata (dict[str, Any] | None, optional): Optional metadata to associate with\
         concurrency_limit (int, optional): The concurrency limit for evaluation.
-                        Defaults to DEFAULT_BATCH_SIZE.
+                        Must be an integer >= 1. Defaults to DEFAULT_BATCH_SIZE.
         project_api_key (str | None, optional): The project API key.
                         Defaults to None.
         base_url (str | None, optional): The base URL for Laminar API.\
