@@ -1,5 +1,6 @@
 """OpenTelemetry TypeSafe AI (Jev) instrumentation"""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from importlib.metadata import version
 from typing import Any, cast
@@ -105,6 +106,9 @@ async def _awrap(
     set_request_attributes(span, _call_kwargs(args, kwargs), instance)
     try:
         response = await wrapped(*args, **kwargs)
+    except asyncio.CancelledError:
+        span.end()
+        raise
     except Exception as e:
         _record_error(span, e)
         span.end()

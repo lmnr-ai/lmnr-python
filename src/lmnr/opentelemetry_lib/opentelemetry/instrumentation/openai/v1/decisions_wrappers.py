@@ -9,6 +9,7 @@ typed answers are a single assistant message whose content is the JSON answer
 list.
 """
 
+import asyncio
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -179,6 +180,9 @@ async def async_decisions_create_wrapper(
 
     try:
         response = await wrapped(*args, **kwargs)
+    except asyncio.CancelledError:
+        span.end()
+        raise
     except Exception as e:
         _end_span_with_error(span, e)
         raise

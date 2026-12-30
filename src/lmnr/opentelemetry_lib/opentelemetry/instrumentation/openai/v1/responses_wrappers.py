@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import threading
@@ -625,6 +626,9 @@ async def async_responses_get_or_create_wrapper(
         return await wrapped(*args, **kwargs)
     try:
         response = await wrapped(*args, **kwargs)
+    except asyncio.CancelledError:
+        _process_exception(to_wrap, start_time, traced_kwargs, None)
+        raise
     except Exception as e:
         _process_exception(to_wrap, start_time, traced_kwargs, e)
         raise
@@ -956,7 +960,7 @@ def _traced_data_from_request(start_time: int, kwargs: dict[str, Any]) -> Traced
 
 @dont_throw
 def _process_exception(
-    to_wrap: WrappedFunctionSpec, start_time: int, kwargs: dict[str, Any], e: Exception
+    to_wrap: WrappedFunctionSpec, start_time: int, kwargs: dict[str, Any], e: Exception | None
 ):
     traced_data = _traced_data_from_request(start_time, kwargs)
     span = _start_span(to_wrap, start_time if traced_data is None else int(traced_data.start_time))
@@ -964,7 +968,10 @@ def _process_exception(
         return
     if traced_data:
         set_data_attributes(traced_data, span)
-    _end_span_with_exception(span, e)
+    if e is None:  # cancelled by the caller, not a failed request
+        span.end()
+    else:
+        _end_span_with_exception(span, e)
 
 
 def _build_traced_data(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
 from types import TracebackType
@@ -244,6 +245,9 @@ async def achat_wrapper(
                 response = await wrapped(*args, **kwargs)
         else:
             response = await wrapped(*args, **kwargs)
+    except asyncio.CancelledError:
+        span.end()
+        raise
     except Exception as e:
         span.set_attribute(ERROR_TYPE, e.__class__.__name__)
         attributes = get_event_attributes_from_context()

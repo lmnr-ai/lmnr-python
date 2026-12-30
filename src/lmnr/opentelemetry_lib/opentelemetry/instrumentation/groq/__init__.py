@@ -1,5 +1,6 @@
 """OpenTelemetry Groq instrumentation"""
 
+import asyncio
 from collections.abc import (
     AsyncGenerator,
     AsyncIterable,
@@ -205,6 +206,9 @@ async def _awrap(
 
     try:
         response = await wrapped(*args, **kwargs)
+    except asyncio.CancelledError:
+        span.end()
+        raise
     except Exception as e:
         _record_error(span, e)
         raise

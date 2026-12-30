@@ -1,5 +1,6 @@
 """OpenTelemetry OpenRouter instrumentation"""
 
+import asyncio
 from collections.abc import (
     AsyncGenerator,
     AsyncIterable,
@@ -236,6 +237,9 @@ async def _awrap(
     _set_request_attributes(span, kind, kwargs)
     try:
         response = await wrapped(*args, **kwargs)
+    except asyncio.CancelledError:
+        span.end()
+        raise
     except Exception as e:
         _record_error(span, e)
         span.end()
