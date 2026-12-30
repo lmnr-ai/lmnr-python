@@ -37,6 +37,8 @@ from lmnr.opentelemetry_lib.opentelemetry.instrumentation.anthropic.streaming im
     abuild_from_streaming_response,
     build_from_streaming_response,
     record_span_error,
+    wrap_async_stream,
+    wrap_stream,
 )
 from lmnr.opentelemetry_lib.opentelemetry.instrumentation.anthropic.utils import (
     run_async,
@@ -352,7 +354,7 @@ def _wrap(
             kwargs,
             record_raw_response=is_rollout,
         )
-        return as_raw_response(kwargs, stream, raw)
+        return as_raw_response(kwargs, wrap_stream(response, span, stream), raw)
     elif is_stream_manager(response):
         if response.__class__.__name__ == "AsyncMessageStreamManager":
             return WrappedAsyncMessageStreamManager(
@@ -449,7 +451,9 @@ async def _awrap(
             kwargs,
             record_raw_response=is_rollout,
         )
-        return as_raw_response(kwargs, stream, raw, is_async=True)
+        return as_raw_response(
+            kwargs, wrap_async_stream(response, span, stream), raw, is_async=True
+        )
     elif is_stream_manager(response):
         if response.__class__.__name__ == "AsyncMessageStreamManager":
             return WrappedAsyncMessageStreamManager(
