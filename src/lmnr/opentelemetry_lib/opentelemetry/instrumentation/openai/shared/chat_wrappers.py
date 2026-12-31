@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterable, Sequence
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Never, NotRequired, Self, cast
 
@@ -326,8 +326,10 @@ def _handle_response(
 
 
 @dont_throw
-def _set_prompts(span: Span, messages: list[Any] | None):
-    if not span.is_recording() or messages is None:
+def _set_prompts(span: Span, messages: Iterable[Any] | None):
+    # The SDK reads these iterables after tracing. Skip the prompt rather than
+    # consuming a one-shot iterator or recording only part of the conversation.
+    if not span.is_recording() or not isinstance(messages, Sequence):
         return
 
     processed_messages = []
@@ -336,6 +338,8 @@ def _set_prompts(span: Span, messages: list[Any] | None):
         processed_msg = dict(msg)  # pyright: ignore[reportUnknownArgumentType]
 
         if processed_msg.get("tool_calls"):
+            if not isinstance(processed_msg["tool_calls"], Sequence):
+                return
             processed_msg["tool_calls"] = [model_as_dict(tc) for tc in processed_msg["tool_calls"]]
 
         processed_messages.append(processed_msg)  # pyright: ignore[reportUnknownMemberType]
