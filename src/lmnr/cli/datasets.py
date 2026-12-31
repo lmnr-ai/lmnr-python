@@ -138,7 +138,9 @@ def _write_data_to_file(
 
     # Write output file
     if format == "json":
-        _bytes_written = output_path.write_text(_dump_json([item.model_dump() for item in data]))
+        _bytes_written = output_path.write_text(
+            _dump_json([item.model_dump() for item in data]), encoding="utf-8"
+        )
     elif format == "csv":
         if not data:
             LOG.error("No data to write to CSV")
@@ -150,7 +152,7 @@ def _write_data_to_file(
             for item in data:
                 writer.writerow([item.model_dump()[key] for key in keys])
     elif format == "jsonl":
-        with output_path.open("w") as f:
+        with output_path.open("w", encoding="utf-8") as f:
             for item in data:
                 _bytes_written = f.write(_dump_json(item.model_dump(), do_indent=False) + "\n")
 
