@@ -7,7 +7,10 @@ from unittest.mock import patch
 import httpx2
 import pytest
 from openai import AsyncOpenAI, AuthenticationError, OpenAI
-from openai.types.chat import ChatCompletionUserMessageParam
+from openai.types.chat import (
+    ChatCompletionMessageFunctionToolCallParam,
+    ChatCompletionUserMessageParam,
+)
 from openai.types.chat.chat_completion_message_function_tool_call import (
     ChatCompletionMessageFunctionToolCall,
 )
@@ -440,6 +443,40 @@ def test_chat_reasoning(
     attributes = span.attributes or {}
     assert attributes["gen_ai.request.reasoning.level"] == "low"
     assert cast(int, attributes["gen_ai.usage.reasoning.output_tokens"]) > 0
+
+
+def test_chat_preserves_message_iterator(
+    instrumentor: OpenAIInstrumentor,
+    unauthorized_openai_client: OpenAI,
+):
+    message: ChatCompletionUserMessageParam = {"role": "user", "content": "Hello"}
+    # Inspect the SDK's serialized request, before the local transport's 401.
+    with pytest.raises(AuthenticationError) as exc:
+        _ = unauthorized_openai_client.chat.completions.create(
+            model="gpt-4.1-nano", messages=iter([message])
+        )
+    assert json.loads(exc.value.request.content)["messages"] == [message]
+
+
+@pytest.mark.asyncio
+async def test_chat_preserves_tool_call_iterator(
+    instrumentor: OpenAIInstrumentor,
+    unauthorized_async_openai_client: AsyncOpenAI,
+):
+    call: ChatCompletionMessageFunctionToolCallParam = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "weather", "arguments": "{}"},
+    }
+    with pytest.raises(AuthenticationError) as exc:
+        _ = await unauthorized_async_openai_client.chat.completions.create(
+            model="gpt-4.1-nano",
+            messages=[
+                {"role": "assistant", "tool_calls": iter([call])},
+                {"role": "tool", "tool_call_id": "call_1", "content": "Sunny"},
+            ],
+        )
+    assert json.loads(exc.value.request.content)["messages"][0]["tool_calls"] == [call]
 
 
 def test_chat_exception(
