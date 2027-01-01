@@ -1,8 +1,10 @@
 import csv
+import json
 import sys
 import uuid
 from argparse import Namespace
 from pathlib import Path
+from typing import cast
 
 import orjson
 
@@ -52,6 +54,16 @@ def _dump_json(data: object, do_indent: bool = True) -> str:
         | orjson.OPT_UTC_Z
         | orjson.OPT_NON_STR_KEYS,
     ).decode()
+
+
+def _csv_row(item: Datapoint) -> list[object]:
+    """Datapoint values as CSV cells, with objects and lists as JSON like `lmnr-cli` writes them."""
+    return [
+        json.dumps(cast(object, value), ensure_ascii=False, separators=(",", ":"))
+        if isinstance(value, (dict, list, bool))
+        else value
+        for value in item.model_dump().values()
+    ]
 
 
 async def _pull_all_data(
@@ -143,12 +155,12 @@ def _write_data_to_file(
         if not data:
             LOG.error("No data to write to CSV")
             return False
-        with output_path.open("w") as f:
+        with output_path.open("w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             keys = list(data[0].model_dump().keys())
             writer.writerow(keys)
             for item in data:
-                writer.writerow([item.model_dump()[key] for key in keys])
+                writer.writerow(_csv_row(item))
     elif format == "jsonl":
         with output_path.open("w") as f:
             for item in data:
@@ -182,7 +194,7 @@ def _print_data_to_console(data: list[Datapoint], output_format: str = "json") -
         keys = list(data[0].model_dump().keys())
         writer.writerow(keys)
         for item in data:
-            writer.writerow([item.model_dump()[key] for key in keys])
+            writer.writerow(_csv_row(item))
     elif output_format == "jsonl":
         for item in data:
             print(_dump_json(item.model_dump(), do_indent=False))

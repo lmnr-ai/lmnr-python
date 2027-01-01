@@ -1,4 +1,5 @@
 import csv
+import json
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,21 @@ def _collect_files(paths: list[Path], recursive: bool = False) -> list[Path]:
     return collected_files
 
 
+def _parse_csv_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Decode the cells that hold a JSON object or array; every other cell stays text."""
+    parsed: dict[str, Any] = {}
+    for key, value in row.items():
+        if key in ("task_id", "taskId") and value == "":
+            continue  # an empty cell means the datapoint has no task id
+        if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+            try:
+                value = json.loads(value)
+            except (ValueError, RecursionError):
+                pass
+        parsed[key] = value
+    return parsed
+
+
 def _read_file(file: Path) -> list[dict[str, Any]]:
     """Read data from a single file and return as a list of dictionaries."""
     if file.suffix == ".json":
@@ -51,7 +67,8 @@ def _read_file(file: Path) -> list[dict[str, Any]]:
         else:
             return [result]
     elif file.suffix == ".csv":
-        return [dict(row) for row in csv.DictReader(file.read_text().splitlines())]
+        with file.open(encoding="utf-8", newline="") as stream:
+            return [dict(row) for row in csv.DictReader(stream)]
     elif file.suffix == ".jsonl":
         return [orjson.loads(line) for line in file.read_text().splitlines() if line.strip()]
     else:
@@ -76,6 +93,8 @@ def load_from_paths(paths: list[Path], recursive: bool = False) -> list[dict[str
     for file in files:
         try:
             data = _read_file(file)
+            if file.suffix == ".csv":
+                data = [_parse_csv_row(row) for row in data]
             result.extend(data)
             LOG.info(f"Read {len(data)} record(s) from {file}")
         except Exception:
