@@ -51,7 +51,9 @@ def _read_file(file: Path) -> list[dict[str, Any]]:
         else:
             return [result]
     elif file.suffix == ".csv":
-        return [dict(row) for row in csv.DictReader(file.read_text().splitlines())]
+        # newline="" lets the csv module handle line breaks inside quoted values
+        with file.open(newline="") as f:
+            return [dict(row) for row in csv.DictReader(f)]
     elif file.suffix == ".jsonl":
         return [orjson.loads(line) for line in file.read_text().splitlines() if line.strip()]
     else:
