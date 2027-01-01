@@ -1,4 +1,5 @@
 import csv
+import json
 import sys
 import uuid
 from argparse import Namespace
@@ -58,7 +59,7 @@ def _dump_json(data: object, do_indent: bool = True) -> str:
 def _csv_row(item: Datapoint) -> list[object]:
     """Datapoint values as CSV cells, with objects and lists as JSON like `lmnr-cli` writes them."""
     return [
-        _dump_json(cast(object, value), do_indent=False)
+        json.dumps(cast(object, value), ensure_ascii=False, separators=(",", ":"))
         if isinstance(value, (dict, list, bool))
         else value
         for value in item.model_dump().values()
@@ -154,7 +155,7 @@ def _write_data_to_file(
         if not data:
             LOG.error("No data to write to CSV")
             return False
-        with output_path.open("w") as f:
+        with output_path.open("w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             keys = list(data[0].model_dump().keys())
             writer.writerow(keys)

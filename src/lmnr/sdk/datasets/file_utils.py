@@ -1,4 +1,5 @@
 import csv
+import json
 from pathlib import Path
 from typing import Any
 
@@ -46,12 +47,12 @@ def _parse_csv_row(row: dict[str, Any]) -> dict[str, Any]:
     """Decode the cells that hold a JSON object or array; every other cell stays text."""
     parsed: dict[str, Any] = {}
     for key, value in row.items():
-        if key == "task_id" and value == "":
+        if key in ("task_id", "taskId") and value == "":
             continue  # an empty cell means the datapoint has no task id
         if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
             try:
-                value = orjson.loads(value)
-            except orjson.JSONDecodeError:
+                value = json.loads(value)
+            except (ValueError, RecursionError):
                 pass
         parsed[key] = value
     return parsed
@@ -66,7 +67,8 @@ def _read_file(file: Path) -> list[dict[str, Any]]:
         else:
             return [result]
     elif file.suffix == ".csv":
-        return [dict(row) for row in csv.DictReader(file.read_text().splitlines())]
+        with file.open(encoding="utf-8", newline="") as stream:
+            return [dict(row) for row in csv.DictReader(stream)]
     elif file.suffix == ".jsonl":
         return [orjson.loads(line) for line in file.read_text().splitlines() if line.strip()]
     else:

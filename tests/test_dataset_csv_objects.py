@@ -37,6 +37,35 @@ def test_csv_file_round_trip_keeps_objects(tmp_path: Path) -> None:
     assert loaded == DATAPOINTS
 
 
+def test_csv_round_trip_preserves_large_integers(tmp_path: Path) -> None:
+    path = tmp_path / "export.csv"
+    number = 2**80 + 1
+    point = Datapoint(data={"id": number}, target=[-number], id=uuid.uuid4())
+    assert _write_data_to_file([point], path)
+
+    (row,) = load_from_paths([path])
+    assert row["data"] == {"id": number}
+    assert row["target"] == [-number]
+
+
+def test_csv_preserves_line_separators_and_multiline_text(tmp_path: Path) -> None:
+    path = tmp_path / "export.csv"
+    point = Datapoint(data={"text": "a\u0085b\u2028c\u2029d"}, target="a\nb", id=uuid.uuid4())
+    assert _write_data_to_file([point], path)
+
+    (row,) = load_from_paths([path])
+    assert row["data"] == point.data
+    assert row["target"] == point.target
+
+
+@pytest.mark.parametrize("column", ["task_id", "taskId"])
+def test_csv_omits_empty_task_id(tmp_path: Path, column: str) -> None:
+    path = tmp_path / "dataset.csv"
+    _ = path.write_text(f"data,{column}\nx,\ny,t1\n")
+
+    assert load_from_paths([path]) == [{"data": "x"}, {"data": "y", column: "t1"}]
+
+
 def test_csv_console_output_writes_objects_as_json(capsys: pytest.CaptureFixture[str]) -> None:
     assert _print_data_to_console(DATAPOINTS[:1], "csv")
 
