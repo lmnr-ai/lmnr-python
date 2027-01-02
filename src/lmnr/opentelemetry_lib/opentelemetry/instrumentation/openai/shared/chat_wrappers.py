@@ -433,8 +433,14 @@ class ChatStream(_ChatStreamBase):
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
+        self._ensure_cleanup()
         if hasattr(self.__wrapped__, "__aexit__"):
             await self.__wrapped__.__aexit__(exc_type, exc_val, exc_tb)
+
+    def close(self) -> Any:
+        self._ensure_cleanup()
+        # None for `Stream`, a coroutine for `AsyncStream`
+        return self.__wrapped__.close()
 
     @override
     def __iter__(self) -> Self:
@@ -487,10 +493,14 @@ class ChatStream(_ChatStreamBase):
         _accumulate_stream_items(item, self._complete_response)
 
     @dont_throw
-    def _process_complete_response(self):
+    def _set_streamed_response(self):
         set_response_attributes(self._span, cast(Any, self._complete_response))
         if should_send_prompts():
             _set_completions(self._span, self._complete_response["choices"])
+
+    @dont_throw
+    def _process_complete_response(self):
+        self._set_streamed_response()
 
         if self._record_raw_response:
             try:
@@ -530,6 +540,11 @@ class ChatStream(_ChatStreamBase):
                 # Set span status and close it
                 if self._span and self._span.is_recording():
                     if not self._errored:
+                        # The consumer stopped early: keep what was streamed so
+                        # far, but not as `lmnr.sdk.raw.response`, which debug
+                        # replay would serve as a complete response.
+                        if self._complete_response["choices"]:
+                            self._set_streamed_response()
                         self._span.set_status(Status(StatusCode.OK))
                     self._span.end()
                     logger.debug("ChatStream span closed successfully")
